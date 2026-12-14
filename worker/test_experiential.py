@@ -91,6 +91,28 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(result["choices"][0]["message"]["content"], "Hi")
         self.assertEqual(result["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "lookup")
 
+    def test_stream_requests_usage(self):
+        with patch.object(self.gw, "request", side_effect=[{"data": [row()]}, self.reply]) as req:
+            result = self.gw.complete(self.msg, stream=True)
+            self.assertEqual(result["reported_cost_usd"], 0)
+            body = req.call_args.args[2]
+            self.assertIs(body["stream"], True)
+            self.assertEqual(body["stream_options"], {"include_usage": True})
+
+    def test_missing_cost_fails_closed(self):
+        reply = dict(self.reply, usage={"total_tokens": 2})
+        with patch.object(self.gw, "request", side_effect=[{"data": [row()]}, reply]):
+            with self.assertRaisesRegex(GatewayError, "EXPLABS_COST_UNVERIFIED"):
+                self.gw.complete(self.msg)
+            with self.assertRaisesRegex(GatewayError, "BUDGET_CIRCUIT"):
+                self.gw.complete(self.msg)
+
+    def test_byok_rejected(self):
+        reply = dict(self.reply, usage={"cost": 0, "is_byok": True})
+        with patch.object(self.gw, "request", side_effect=[{"data": [row()]}, reply]):
+            with self.assertRaisesRegex(GatewayError, "EXPLABS_UNEXPECTED_COST"):
+                self.gw.complete(self.msg)
+
     def test_incomplete_stream_not_success(self):
         response = Mock(status=200)
         response.getheader.return_value = "text/event-stream"

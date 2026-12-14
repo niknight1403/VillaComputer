@@ -205,6 +205,7 @@ class ExperientialGateway:
             body = {"model": route, "messages": messages, "max_tokens": 1024}
             if stream:
                 body["stream"] = True
+                body["stream_options"] = {"include_usage": True}
             if tools is not None:
                 body["tools"] = tools
             try:
@@ -232,13 +233,16 @@ class ExperientialGateway:
                 raise GatewayError("EXPLABS_INVALID_COMPLETION") from None
             usage = reply.get("usage")
             cost = usage.get("cost") if isinstance(usage, dict) else None
-            if cost is not None and (type(cost) not in (int, float) or cost != 0):
+            if not isinstance(usage, dict) or type(cost) not in (int, float):
+                self.halted = True
+                raise GatewayError("EXPLABS_COST_UNVERIFIED")
+            if cost != 0 or usage.get("is_byok") is True:
                 self.halted = True
                 raise GatewayError("EXPLABS_UNEXPECTED_COST")
             result = {"provider": "experiential", "model": route,
                       "content": text, "tool_calls": calls,
                       "finish_reason": choice.get("finish_reason"),
-                      "reported_cost_nano_usd": cost,
+                      "reported_cost_usd": cost,
                       "usage": {k: usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
                                 if isinstance(usage, dict) and type(usage.get(k)) is int}}
             if len(json.dumps(result).encode()) > 12000:
