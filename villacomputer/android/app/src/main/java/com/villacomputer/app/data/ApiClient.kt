@@ -215,10 +215,8 @@ object ApiClient {
         check(response.ok) { "Änderung der Auftragsannahme wurde nicht bestätigt." }
     }
 
-    suspend fun queueDiagnostics(baseUrl: String, token: String) {
-        val response = postMutation(baseUrl, token, "/api/v1/compute/jobs", """{"kind":"diagnostics"}""")
-        check(response.ok) { "Diagnose wurde nicht bestätigt." }
-    }
+    suspend fun queueDiagnostics(baseUrl: String, token: String): Long =
+        diagnosticQueueId(postJson(baseUrl, "/api/v1/compute/jobs", """{"kind":"diagnostics"}""", token))
 
     suspend fun postMutation(
         baseUrl: String,
