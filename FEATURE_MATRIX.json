@@ -167,6 +167,11 @@
       "id": "resource-optimization-audit",
       "status": "IMPLEMENTED",
       "evidence": "Read-only optimization_audit worker, fixed rule allowlist, measured host resources and persisted generic job results. New tests supplied; CI and production acceptance pending."
+    },
+    {
+      "id": "optimization-planning-review",
+      "status": "IMPLEMENTED",
+      "evidence": "Admin-only hash-bound decisions in additive SQLite table, owner-readable review preview, immutable per-rule decision, no execution permission. API regression tests added; CI pending."
     }
   ]
 }

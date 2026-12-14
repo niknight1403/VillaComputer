@@ -134,3 +134,7 @@ The worker supports the opt-in kind `optimization_audit` in VC_KINDS. An adminis
 ```
 
 The report contains observed CPU, host available RAM, and workspace filesystem free space when available. It evaluates only the three hard-coded rules, records unavailable metrics honestly, and marks suggestions as requiring review. Results are stored via the existing job API and can be retrieved through GET /api/v1/jobs/{id}. No automatic configuration change, file deletion, external model call, approval execution or rollback engine is implemented. No retail data or APK binaries are included. See docs/cartpulse-integration-audit.md.
+
+### Optimization review API (planning only)
+
+GET /api/v1/jobs/{id}/optimization-review previews validated triggered rules from a successful optimization_audit report (owner/admin). POST to the same endpoint is admin-only and accepts exactly rule, decision (approved_for_planning or rejected), report_hash. The report hash binds the decision to the original immutable result. SQLite stores one decision per rule, reviewer ID and timestamp, including idempotent identical replay. Conflicting decisions require a new audit rather than overwriting history. A separate additive table is created on first use; no existing job rows are altered. The approval is for planning, never for execution. No configuration change, rollback runtime or mobile approval screen is implemented. No provider calls.

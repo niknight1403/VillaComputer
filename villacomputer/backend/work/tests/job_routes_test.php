@@ -277,6 +277,49 @@ foreach (['restart', 'requeue'] as $action) {
     '{"worker":"w-route","kinds":["llm_inference"]}');
 check($s === 200 && json_decode($b, true)['job'] === null, 'failed credit job cannot be claimed again', $failures, $passes);
 
+// --- Optimization planning decisions (fixture report, never live telemetry) ---
+$store->create('opt-review', 1, $now, $operatorId, 'optimization_audit', []);
+$reviewReport = ['report_kind'=>'optimization_audit', 'mode'=>'read_only', 'measured_at'=>$now,
+    'changes_applied'=>[], 'metrics'=>['cpu_pct'=>95, 'host_memory_available_pct'=>50],
+    'evaluations'=>[
+        ['rule'=>'cpu_pressure','metric'=>'cpu_pct','value'=>95,'status'=>'review_required'],
+        ['rule'=>'memory_pressure','metric'=>'host_memory_available_pct','value'=>50,'status'=>'review_required'],
+        ['rule'=>'delete_files','metric'=>'cpu_pct','value'=>95,'status'=>'review_required'],
+    ]];
+$reviewPath = '/api/v1/jobs/opt-review/optimization-review';
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', $reviewPath, $token, '');
+check($s === 409, 'review unavailable before successful audit', $failures, $passes);
+$store->applyWorkerEvent('opt-lease', 'opt-review', JOB_EVENT_LEASE, 'w-route', $now);
+$store->applyWorkerEvent('opt-start', 'opt-review', JOB_EVENT_STARTED, 'w-route', $now);
+$store->applyWorkerEvent('opt-finish', 'opt-review', JOB_EVENT_FINISHED, 'w-route', $now, ['ok'=>true,'result'=>$reviewReport]);
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', $reviewPath, $operatorToken, '');
+$preview = json_decode($b, true)['review'] ?? [];
+check($s === 200 && count($preview['proposals'] ?? []) === 1 &&
+    ($preview['proposals'][0]['rule'] ?? '') === 'cpu_pressure' &&
+    ($preview['execution_allowed'] ?? true) === false, 'owner sees only valid allowlisted proposals', $failures, $passes);
+$body = ['rule'=>'cpu_pressure', 'decision'=>'approved_for_planning', 'report_hash'=>$preview['report_hash'] ?? ''];
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $operatorToken, json_encode($body));
+check($s === 403, 'operator cannot approve planning', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $token, json_encode(array_replace($body, ['report_hash'=>str_repeat('0',64)])));
+check($s === 409, 'stale report hash rejected', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $token, json_encode(array_replace($body, ['rule'=>'delete_files'])));
+check($s === 409, 'unknown rule rejected', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $token, json_encode($body + ['execute'=>true]));
+check($s === 422, 'execution request rejected', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $token, json_encode($body));
+$approved = json_decode($b,true)['review']['proposals'][0] ?? [];
+check($s === 200 && ($approved['decision'] ?? '') === 'approved_for_planning' &&
+    ($approved['execution_allowed'] ?? true) === false && isset($approved['reviewer_user_id'], $approved['decided_at']),
+    'admin decision persisted but execution remains forbidden', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $token, json_encode($body));
+check($s === 200 && (json_decode($b,true)['review']['proposals'][0] ?? []) === $approved, 'identical replay preserves original decision', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $reviewPath, $token, json_encode(array_replace($body,['decision'=>'rejected'])));
+check($s === 409, 'conflicting decision rejected', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', $reviewPath, $operatorToken, '');
+check($s === 200 && (json_decode($b,true)['review']['proposals'][0] ?? []) === $approved &&
+    $store->get('opt-review')['state'] === JOB_SUCCEEDED &&
+    $store->get('opt-review')['result_hash'] === $body['report_hash'], 'decision survives fresh API process; job result unchanged', $failures, $passes);
+
 echo "\n$passes passed, $failures failed\n";
 
 // clean up the temporary database
