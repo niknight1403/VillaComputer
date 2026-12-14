@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.villacomputer.app.data.ApiClient
+import com.villacomputer.app.data.INVALID_BACKEND_ADDRESS
+import com.villacomputer.app.data.parseBackendOrigin
 import com.villacomputer.app.data.RepoResult
 import com.villacomputer.app.data.VillaLocalDatabase
 import com.villacomputer.app.data.VillaRepository
@@ -468,21 +470,26 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_uiState.value.settings)
-        if (next.baseUrl != _uiState.value.settings.baseUrl && repo.loadToken() != null) {
+    fun updateSettings(transform: (AppSettings) -> AppSettings): Boolean {
+        val current = _uiState.value.settings
+        val next = transform(current)
+        val changedOrigin = next.baseUrl != current.baseUrl
+        if (changedOrigin && parseBackendOrigin(next.baseUrl) == null) {
+            _uiState.update { it.copy(bannerMessage = INVALID_BACKEND_ADDRESS) }
+            return false
+        }
+        if (changedOrigin && repo.loadToken() != null) {
             _uiState.update { it.copy(bannerMessage = "Vor einem Serverwechsel bitte abmelden.") }
-            return
+            return false
         }
         repo.saveSettings(next)
-        val intervalChanged = next.refreshIntervalSeconds != _uiState.value.settings.refreshIntervalSeconds
-        val changedOrigin = next.baseUrl != _uiState.value.settings.baseUrl
         if (changedOrigin) backendCheckJob?.cancel()
         _uiState.update {
             if (changedOrigin) it.copy(settings = next, backendCheckMessage = null, isCheckingBackend = false)
             else it.copy(settings = next)
         }
-        if (intervalChanged) restartPollingLoop()
+        if (next.refreshIntervalSeconds != current.refreshIntervalSeconds) restartPollingLoop()
+        return true
     }
 
     fun testBackendHealth(requestedUrl: String) {
