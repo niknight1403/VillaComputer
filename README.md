@@ -99,3 +99,17 @@ GitHub-Actions-Lauf sieben Tage als Artefakt VillaComputer-debug bereit.
 Bei einer HTTPS-Bereitstellung kann die Oberfläche über ein unterstütztes Browsermenü zum Startbildschirm hinzugefügt werden. Manifest, Standalone-Anzeige und PNG-Icons sind integriert. Der Installationsbutton erscheint nur, wenn der Browser einen nativen Installationsdialog anbietet. Kein Offline-Cache und keine native APK innerhalb der Web-App; die Oberfläche dokumentiert den Quellcode-Audit, nicht live verbundene Compute-Dienste.
 
 Die GitHub Actions Mobile UI verification prüft den Produktionsbuild, TypeScript, fünf Bildschirmgrößen sowie Manifest und PNG-Icons.
+
+## Experiential Labs: free-only LLM worker
+
+The server-side Python adapter uses the documented https://api.experientiallabs.ai origin. Inject EXPLABS_API_KEY from an authorized server secret store (never in Android, Web, Git, job payloads or logs). No new vault is claimed. The default allowlist is gpt-6.3-astra:free,gpt-6-luna:free; actual availability is account-specific. Override only with exact approved :free IDs via VC_EXPLABS_MODELS. Every route must be returned by GET /v1/models with explicit zero integer values for all four price fields. Missing/unknown prices fail closed. No paid fallback, no payment verification or credit purchase.
+
+Read-only catalog and account quota check: python3 worker/experiential.py --health
+Explicit real minimal inference: python3 worker/experiential.py --probe
+Real SSE probe: python3 worker/experiential.py --stream
+
+Only use an already authorized, funded/verified as necessary, free-only account; card verification itself may cost money and is not automated. Health checks do not prove inference. Unit tests use isolated fixtures, not a live provider.
+
+To enable the existing enrolled worker's llm_inference job kind, explicitly set VC_EXPLABS_ALLOW_DATA=1 after approving external processing of the job content. Add llm_inference to VC_KINDS. An admin can submit POST /api/v1/jobs with an ID, kind llm_inference, max_attempts 1 and payload containing messages, optional allowlisted model, stream boolean and optional OpenAI tool definitions. The provider result is stored in the existing job result; tool calls are returned as data, never automatically executed. Streaming is parsed on the worker; CLI emits deltas, the job API delivers the final result only. DOT UI/live streaming and multi-agent orchestration are not implemented by this increment. Cooldowns are process-local. Provider quota status is read via --health; missing quota/cost telemetry is not fabricated. The provider's :free contract and verified zero prices are the cost boundary. Do not send private source code or secrets without explicit approval of the provider's data policy.
+
+Official references: https://docs.experientiallabs.ai/reference/list-models and https://docs.experientiallabs.ai/kb/free-models and https://docs.experientiallabs.ai/docs/account-api.

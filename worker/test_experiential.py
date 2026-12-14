@@ -1,0 +1,113 @@
+"""Unit tests of the free-only policy, not evidence of live provider access."""
+import io
+import os
+import unittest
+from unittest.mock import patch, Mock
+
+if __package__:
+    from .experiential import ExperientialGateway, GatewayError, free_model, PRICE_FIELDS
+else:
+    from experiential import ExperientialGateway, GatewayError, free_model, PRICE_FIELDS
+
+KEY = "test-only-" + "x" * 24
+ASTRA = "gpt-6.3-astra:free"
+LUNA = "gpt-6-luna:free"
+
+
+def row(model=ASTRA, **prices):
+    p = {k + "_nano_usd_per_million_tokens": 0 for k in PRICE_FIELDS}
+    p.update(prices)
+    return {"id": model, "pricing": p, "supports_tools": True}
+
+
+class GatewayTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, {"EXPLABS_API_KEY": KEY,
+                                      "VC_EXPLABS_MODELS": ASTRA + "," + LUNA})
+        env.start()
+        self.addCleanup(env.stop)
+        self.gw = ExperientialGateway()
+        self.msg = [{"role": "user", "content": "Hello"}]
+        self.reply = {"choices": [{"message": {"content": "Hi"}, "finish_reason": "stop"}],
+                      "usage": {"cost": 0, "total_tokens": 2}}
+
+    def test_strict_prices(self):
+        self.assertTrue(free_model(row()))
+        self.assertFalse(free_model(row("gpt-6.3-astra")))
+        for value in (None, 1, "0", False):
+            self.assertFalse(free_model(row(input_nano_usd_per_million_tokens=value)))
+
+    def test_paid_route_rejected_without_network(self):
+        with patch.object(self.gw, "request") as req:
+            with self.assertRaisesRegex(GatewayError, "MODEL_NOT_IN_FREE_ALLOWLIST"):
+                self.gw.complete(self.msg, "gpt-6.3-astra")
+            req.assert_not_called()
+
+    def test_discovery_only_and_free_fallback(self):
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [row(), row(LUNA), row("paid")]},
+                GatewayError("rate", 429), self.reply, self.reply]) as req:
+            self.assertEqual(self.gw.complete(self.msg)["model"], LUNA)
+            self.assertEqual(self.gw.complete(self.msg)["model"], LUNA)
+            models = [c.args[2]["model"] for c in req.call_args_list if c.args[0] == "POST"]
+            self.assertEqual(models, [ASTRA, LUNA, LUNA])
+
+    def test_missing_prices_fail_closed(self):
+        with patch.object(self.gw, "request", return_value={"data": [{"id": ASTRA}]}) as req:
+            with self.assertRaisesRegex(GatewayError, "NO_VERIFIED_FREE_ROUTE"):
+                self.gw.complete(self.msg)
+            self.assertEqual(req.call_count, 1)
+
+    def test_payment_error_no_fallback(self):
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [row(), row(LUNA)]}, GatewayError("payment", 402)]) as req:
+            with self.assertRaises(GatewayError):
+                self.gw.complete(self.msg)
+            self.assertEqual(req.call_count, 2)
+
+    def test_cost_circuit(self):
+        reply = dict(self.reply, usage={"cost": 1})
+        with patch.object(self.gw, "request", side_effect=[{"data": [row()]}, reply]):
+            with self.assertRaisesRegex(GatewayError, "EXPLABS_UNEXPECTED_COST"):
+                self.gw.complete(self.msg)
+            with self.assertRaisesRegex(GatewayError, "BUDGET_CIRCUIT"):
+                self.gw.complete(self.msg)
+
+    def test_stream_and_tool_delta_assembly(self):
+        response = Mock(status=200)
+        response.getheader.return_value = "text/event-stream"
+        response.readline = io.BytesIO(
+            b'data: {"choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n'
+            b'data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call1","function":{"name":"lookup","arguments":"{}"}}]}}]}\n\n'
+            b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}],"usage":{"cost":0}}\n\n'
+            b'data: [DONE]\n\n').readline
+        deltas = []
+        with patch("http.client.HTTPSConnection") as conn:
+            conn.return_value.getresponse.return_value = response
+            result = self.gw.request("POST", "/v1/chat/completions",
+                                     {"model": ASTRA}, True, deltas.append)
+            conn.assert_called_once_with("api.experientiallabs.ai", timeout=12)
+        self.assertEqual(len(deltas), 2)
+        self.assertEqual(result["choices"][0]["message"]["content"], "Hi")
+        self.assertEqual(result["choices"][0]["message"]["tool_calls"][0]["function"]["name"], "lookup")
+
+    def test_incomplete_stream_not_success(self):
+        response = Mock(status=200)
+        response.getheader.return_value = "text/event-stream"
+        response.readline = io.BytesIO(
+            b'data: {"choices":[{"index":0,"delta":{"content":"Hi"}}]}\n\n').readline
+        with patch("http.client.HTTPSConnection") as conn:
+            conn.return_value.getresponse.return_value = response
+            with self.assertRaisesRegex(GatewayError, "PARTIAL_STREAM_NO_RETRY"):
+                self.gw.request("POST", "/v1/chat/completions", {"model": ASTRA}, True)
+
+    def test_redirect_not_followed(self):
+        with patch("http.client.HTTPSConnection") as conn:
+            conn.return_value.getresponse.return_value = Mock(status=307)
+            with self.assertRaisesRegex(GatewayError, "HTTP_307"):
+                self.gw.request("GET", "/v1/models")
+            conn.return_value.request.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

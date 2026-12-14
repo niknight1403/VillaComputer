@@ -109,7 +109,12 @@ def telemetry():
 
 
 # Kinds this worker can execute. Everything else is refused, never faked.
-SUPPORTED_KINDS = ("file_analysis",)
+SUPPORTED_KINDS = ("file_analysis", "llm_inference")
+
+if __package__:
+    from .experiential import ExperientialGateway, GatewayError
+else:
+    from experiential import ExperientialGateway, GatewayError
 
 # A filesystem scan is bounded, so a huge tree cannot run forever.
 MAX_DEPTH = 32
@@ -238,6 +243,9 @@ class Worker:
             raise ValueError("Invalid VC_WORKER_KEY")
         self.worker = worker
         self.key = key
+        self.llm = None
+        if os.environ.get("VC_EXPLABS_ALLOW_DATA") == "1":
+            self.llm = ExperientialGateway()
 
     def post(self, action, **fields):
         # Direct connection. No redirects, cookies, or proxy environment variables.
@@ -327,7 +335,8 @@ class Worker:
 
     def claim(self, kinds, lease_seconds=60):
         """Take the oldest queued job of a kind this worker actually supports."""
-        wanted = [kind for kind in kinds if kind in SUPPORTED_KINDS]
+        wanted = [kind for kind in kinds if kind in SUPPORTED_KINDS
+                  and (kind != "llm_inference" or self.llm is not None)]
         if not wanted:
             return None
         reply = self._post("/api/v1/worker/claim",
@@ -336,7 +345,7 @@ class Worker:
         job = reply.get("job")
         if job is None:
             return None
-        if (not isinstance(job, dict) or job.get("kind") not in SUPPORTED_KINDS
+        if (not isinstance(job, dict) or job.get("kind") not in wanted
                 or not isinstance(job.get("id"), str)
                 or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", job["id"])):
             raise ProtocolError("Invalid or unsupported job")
@@ -354,6 +363,14 @@ class Worker:
     def run(self, job):
         """Execute one claimed job. Raises on anything it cannot really do."""
         kind = job.get("kind")
+        if kind == "llm_inference":
+            if self.llm is None:
+                raise GatewayError("EXTERNAL_INFERENCE_NOT_ENABLED")
+            payload = job.get("payload")
+            if not isinstance(payload, dict) or set(payload) - {"messages", "model", "stream", "tools"}:
+                raise GatewayError("INVALID_LLM_PAYLOAD")
+            return self.llm.complete(payload.get("messages"), payload.get("model"),
+                                     payload.get("stream", False), payload.get("tools"))
         if kind != "file_analysis":
             raise ValueError("unsupported job kind")
         payload = job.get("payload")
@@ -369,7 +386,7 @@ class Worker:
 
     def work_once(self, kinds=SUPPORTED_KINDS):
         """Claim, run and report exactly one generic job. Returns a status word."""
-        job = self.claim(kinds)
+        job = self.claim(kinds, lease_seconds=180 if "llm_inference" in kinds else 60)
         if job is None:
             return "idle"
         job_id = job["id"]
@@ -408,12 +425,13 @@ def main():
         key = read_key(path) if path is not None else os.environ["VC_WORKER_KEY"]
         worker = Worker(origin, name, key)
         kinds = [kind.strip() for kind in args.kinds.split(",") if kind.strip()]
-        unknown = [kind for kind in kinds if kind not in SUPPORTED_KINDS]
+        unknown = [kind for kind in kinds if kind not in SUPPORTED_KINDS
+                   or (kind == "llm_inference" and worker.llm is None)]
         if unknown:
             parser.error("This worker cannot execute: " + ", ".join(unknown))
-    except (ProtocolError, OSError, http.client.HTTPException, EOFError,
+    except (GatewayError, ProtocolError, OSError, http.client.HTTPException, EOFError,
             RecursionError, getpass.GetPassWarning) as error:
-        message = str(error) if isinstance(error, ProtocolError) else type(error).__name__
+        message = str(error) if isinstance(error, (ProtocolError, GatewayError)) else type(error).__name__
         print(f"Worker setup failed: {message}", file=sys.stderr)
         return 1
     except (ValueError, KeyError):
