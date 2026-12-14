@@ -93,6 +93,41 @@ jobs:
           path: villacomputer/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+  android-emulator:
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dot/vc-sprint-016-')
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: VillaComputer-debug
+          path: smoke-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: VillaComputer-debug-evidence
+          path: smoke-evidence
+      - name: Confirm hardware acceleration and run fresh offline Android install
+        run: |
+          set -euo pipefail
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          mkdir -p "$RUNNER_TEMP/vc-emulator-evidence"
+          bash scripts/android_emulator_smoke.sh "$PWD/smoke-apk/app-debug.apk" \
+            "$PWD/smoke-evidence/debug-evidence.json" "$RUNNER_TEMP/vc-emulator-evidence"
+      - name: Save emulator acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VillaComputer-emulator-evidence
+          path: ${{ runner.temp }}/vc-emulator-evidence/*
+          if-no-files-found: warn
+          retention-days: 7
   beta-live:
     if: github.ref == 'refs/heads/release/portfolio-1.0.1-beta.4'
     runs-on: ubuntu-24.04
