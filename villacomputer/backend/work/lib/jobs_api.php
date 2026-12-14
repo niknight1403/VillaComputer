@@ -226,6 +226,9 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
         if (!is_array($payload) || strlen((string)json_encode($payload)) > 16384) {
             json_out(['ok' => false, 'error' => 'payload muss ein Objekt unter 16 KiB sein.'], 422);
         }
+        if ($kind === 'llm_inference' && ($payload['model'] ?? null) === 'gpt-6.3-astra' && $maxAttempts !== 1) {
+            json_out(['ok' => false, 'error' => 'Astra-Guthabenaufträge benötigen max_attempts=1.'], 422);
+        }
         try {
             $store->create($jobId, $maxAttempts, time(), (int)$user['id'], $kind, $payload);
         } catch (PDOException $error) {

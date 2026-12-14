@@ -369,7 +369,8 @@ class Worker:
             payload = job.get("payload")
             if not isinstance(payload, dict) or set(payload) - {"messages", "model", "stream", "tools"}:
                 raise GatewayError("INVALID_LLM_PAYLOAD")
-            if payload.get("model") == "gpt-6.3-astra" and job.get("max_attempts") != 1:
+            if payload.get("model") == "gpt-6.3-astra" and (
+                    job.get("max_attempts") != 1 or job.get("attempts") != 1):
                 raise GatewayError("CREDIT_JOB_REQUIRES_SINGLE_ATTEMPT")
             return self.llm.complete(payload.get("messages"), payload.get("model"),
                                      payload.get("stream", False), payload.get("tools"))
