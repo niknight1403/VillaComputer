@@ -151,3 +151,7 @@ unproven.
 - No signed release, no verified deployment, no migration against a real host database.
 - The Android app ignores the new `kind` and `dead_lettered` fields; it does not yet show
   dead-letter state. The client already tolerates unknown keys.
+
+## Follow-up: CartPulse-inspired optimization audit (2026-12-14)
+
+Main 181715257 passed compute CI 49244300502 including Astra replay guard. See docs/cartpulse-integration-audit.md for static APK evidence and decisions. The new optimization_audit job is a read-only implementation using measured CPU/RAM/filesystem data and fixed rules; approval/apply/undo and native UI are future work. New CI pending. Experiential adapter exists but live inference remains unverified. Historical audit statements above predate this adapter. Release remains blocked.

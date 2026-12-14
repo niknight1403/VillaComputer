@@ -105,8 +105,8 @@
     },
     {
       "id": "real-llm-inference",
-      "status": "NOT_CONFIGURED",
-      "evidence": "No provider credential or runtime anywhere in the tree; the API returns NOT_CONFIGURED rather than a simulated answer"
+      "status": "PARTIAL",
+      "evidence": "Experiential gateway and typed llm_inference worker integrated on main 515e88d; CI 49217723966 passed. No provider credential or real inference verified."
     },
     {
       "id": "ollama-studio",
@@ -125,13 +125,13 @@
     },
     {
       "id": "free-route-provider-integration",
-      "status": "NOT_CONFIGURED",
-      "evidence": "No provider discovery, health probing or fallback implementation"
+      "status": "PARTIAL",
+      "evidence": "Experiential free-only route discovery, zero-price checks and fail-closed cost telemetry implemented; authenticated live catalogue and inference not yet verified."
     },
     {
       "id": "zero-cost-budget-guardian",
-      "status": "NOT_IMPLEMENTED",
-      "evidence": "No quota tracking, billing check or resource enforcement"
+      "status": "PARTIAL",
+      "evidence": "Default free-only gateway, explicit credits opt-in, single-attempt credit-job replay guard verified by main CI 49244300502. No provider-level monetary cap or persistent account-wide budget."
     },
     {
       "id": "dot-development-center",
@@ -162,6 +162,11 @@
       "id": "worker-file-analysis",
       "status": "VERIFIED",
       "evidence": "worker/worker.py executes the file_analysis kind for real: confined to VC_WORKSPACE, path traversal and symlink escapes refused, depth and entry caps, real file/dir/byte counts. 6 new worker tests cover counting, escape refusal, symlink refusal and resume."
+    },
+    {
+      "id": "resource-optimization-audit",
+      "status": "IMPLEMENTED",
+      "evidence": "Read-only optimization_audit worker, fixed rule allowlist, measured host resources and persisted generic job results. New tests supplied; CI and production acceptance pending."
     }
   ]
 }
