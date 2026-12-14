@@ -225,12 +225,27 @@ Der im Sprint geprüfte Main-Debug-Build (5bd518b) war kein In-Place-Update
 für die veröffentlichte Beta 4: Das Zertifikat war anders und der
 VersionCode blieb bei 5. Beide APKs waren dennoch gültig debug-signiert.
 
+Nachweis 015: [PR #36](https://github.com/niknight1403/VillaComputer/pull/36),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49363112643).
+Debug-APK und Nachweis wurden separat heruntergeladen und erneut abgeglichen.
+Die APK ist kein Produktions- oder direktes Beta-4-Update.
+
+## 016 – Frische Testinstallation und Start ohne Netzwerk
+
+Ein Standard-GitHub-Runner startet einen frischen Android-34-Emulator
+(x86_64) und übernimmt nur die SHA-256-geprüfte Debug-APK desselben
+CI-Laufs. Der Test schaltet Flugmodus ein, verifiziert, dass kein
+Standardnetz aktiv ist, installiert ohne Überschreiben und gleicht die
+installierte Datei bitgenau ab. Danach müssen das Dashboard im
+Offline-Zustand und seine Einstellungen sichtbar sein. Ein erkannter
+App-Absturz lässt die Prüfung fehlschlagen. Das ist keine Abnahme am
+physischen Handy, kein Upgrade und kein Live-Login.
+
 ## Nächste Kandidaten
 
-016: Test-APK gezielt auf autorisierter Android-Umgebung installieren
-und Start/Erreichbarkeit prüfen. Wenn keine geeignete Umgebung vorhanden
-ist, Gerätetest offen lassen und unabhängige Regressionen bearbeiten.
-Bereits integrierte parallele Arbeit nicht wiederholen oder doppelt zählen.
+017: Gerätetest um die Einstellungen und kontrollierte
+Serveradressen-Validierung erweitern, ohne Produktionsanmeldung.
+Bei fehlender Emulatorfähigkeit unabhängige Regressionen zuerst.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
