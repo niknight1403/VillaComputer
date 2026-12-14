@@ -52,6 +52,36 @@ class VillaComputerTest {
     }
 
     @Test
+    fun offlineQueueKeepsFifoAndRetryStateAcrossDatabaseReopen() {
+        val context = RuntimeEnvironment.getApplication()
+        val firstPayload = """{"job_id":"test-local","action":"pause"}"""
+        val secondPayload = """{"job_id":"test-local","action":"resume"}"""
+        val db = VillaLocalDatabase(context)
+        val first = db.enqueueMutation("/api/v1/jobs/action", firstPayload, "Pause", "test-fifo-a")
+        db.enqueueMutation("/api/v1/jobs/action", secondPayload, "Fortsetzen", "test-fifo-b")
+        db.markMutationFailed(first.clientMutationId, "Test-Timeout")
+        db.close()
+
+        val reopened = VillaLocalDatabase(context)
+        try {
+            val before = reopened.getPendingMutations()
+            assertEquals(listOf("test-fifo-a", "test-fifo-b"), before.map { it.clientMutationId })
+            assertEquals("FAILED", before[0].status)
+            assertEquals(1, before[0].retryCount)
+            assertEquals("Test-Timeout", before[0].lastError)
+            assertEquals(before[0], reopened.enqueueMutation("/api/v1/jobs/action", firstPayload, "Pause", "test-fifo-a"))
+            assertThrows(IllegalArgumentException::class.java) {
+                reopened.enqueueMutation("/api/v1/jobs/action", secondPayload, "Konflikt", "test-fifo-a")
+            }
+            assertEquals(before, reopened.getPendingMutations())
+            reopened.removeMutationsById(listOf("test-fifo-a"))
+            assertEquals(listOf(before[1]), reopened.getPendingMutations())
+        } finally {
+            reopened.close()
+        }
+    }
+
+    @Test
     fun apiRouteUrlBuildsCorrectly() {
         val url = ApiClient.buildRouteUrl("https://villacomputer-api-production.up.railway.app/", "/api/v1/state")
         assertEquals("https://villacomputer-api-production.up.railway.app/api.php?route=%2Fapi%2Fv1%2Fstate", url)
