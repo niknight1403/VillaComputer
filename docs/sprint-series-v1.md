@@ -70,10 +70,23 @@ Er zeigt keine Antwortinhalte oder Weiterleitungsziele aus Fehlermeldungen an.
 Ein Loopback-Test prüft, dass auf eine tatsächliche 302-Antwort keine zweite
 Anfrage folgt. Die Android-CI legt die gezielten Testergebnisse als XML ab.
 
+Nachweis 005: [PR #22](https://github.com/niknight1403/VillaComputer/pull/22),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49294872736).
+Beide Jobs waren am integrierten Commit grün; die Verbindungstests werden
+separat als XML-Artefakt gespeichert.
+
+## 006 – Verbindungstest auf schmalen Android-Displays
+
+Prüfen und Synchronisieren stehen untereinander, nutzen die verfügbare Breite
+und haben mindestens 48 dp hohe Schaltflächen. Der Ergebnistext darf umbrechen
+und wird über eine höfliche Live-Region für Bildschirmleser angekündigt.
+Ein Compose-Layouttest prüft bei 280 dp und großer Schrift Anordnung,
+Bedienflächen und die Semantik des Statusbereichs. Ein zweiter Test prüft,
+dass eine laufende Prüfung nicht erneut gestartet werden kann.
+
 ## Nächster Kandidat
 
-006: Auffindbarkeit und Bedienung des Verbindungstests auf kleinen
-Bildschirmen mit großer Schrift verbessern und prüfen.
+007: Lesbarkeit der Serveradresse und Tastaturbedienung beim Bearbeiten verbessern.
 
 Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
 und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.

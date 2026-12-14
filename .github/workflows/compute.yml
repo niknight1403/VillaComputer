@@ -49,7 +49,7 @@ jobs:
           cache: gradle
       - working-directory: villacomputer/android
         run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
-      - name: Save backend connection test results
+      - name: Save backend connection and layout test results
         uses: actions/upload-artifact@v4
         with:
           name: VillaComputer-connection-test-results
