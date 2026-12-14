@@ -5,6 +5,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/schema.php';
 require_once __DIR__ . '/compute.php';
+require_once __DIR__ . '/jobs_api.php';
 
 /** Public view of a job: no worker id, no lease times. */
 function vc_job_public(array $job): array {
@@ -27,6 +28,8 @@ function vc_job_public(array $job): array {
         'progress_pct' => (int)round(100 * $job['progress']),
         'attempts' => (int)$job['attempts'],
         'max_attempts' => (int)$job['max_attempts'],
+        'kind' => (string)($job['kind'] ?? 'generic'),
+        'dead_lettered' => ($job['dead_lettered_at'] ?? null) !== null,
         'progress' => (float)$job['progress'],
         'updated_at' => (int)$job['updated_at'],
     ];
@@ -224,50 +227,10 @@ function vc_handle_request(): never {
         json_out(vc_build_state($pdo, $user));
     }
 
-    // Create a job as QUEUED. Only admins; execution happens later, through a worker.
-    if ($method === 'POST' && $path === '/api/v1/jobs') {
-        $actor = auth_require_user();
-        if (($actor['role'] ?? '') !== 'admin') {
-            json_out(['ok' => false, 'error' => 'Nur Administratoren dürfen Jobs anlegen.'], 403);
-        }
-        $input = json_in();
-        $jobId = trim((string)($input['id'] ?? ''));
-        $maxAttempts = array_key_exists('max_attempts', $input) ? $input['max_attempts'] : 3;
-        if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/', $jobId) || !is_int($maxAttempts) || $maxAttempts < 1 || $maxAttempts > 10) {
-            json_out(['ok' => false, 'error' => 'Ungültige Eingaben: id (1–64 Zeichen, A–Z, 0–9, _ -) und max_attempts (1–10).'], 422);
-        }
-        $store = new JobStore($pdo);
-        try {
-            $store->create($jobId, $maxAttempts, time(), (int)$actor['id']);
-        } catch (PDOException $error) {
-            json_out(['ok' => false, 'error' => 'Ein Job mit dieser ID existiert bereits.'], 409);
-        }
-        json_out(['ok' => true, 'job' => vc_job_public($store->get($jobId))], 201);
-    }
-
-    // Client intents only: cancel or restart. The state itself is set by worker events.
-    // Jobs have no owner yet, so changing them is limited to admins.
-    if ($method === 'POST' && preg_match('#^/api/v1/jobs/([A-Za-z0-9_-]{1,64})/(cancel|restart)$#', $path, $jobMatch)) {
-        $actor = auth_require_user();
-        if (($actor['role'] ?? '') !== 'admin') {
-            json_out(['ok' => false, 'error' => 'Nur Administratoren dürfen Jobs ändern.'], 403);
-        }
-        $store = new JobStore($pdo);
-        if ($store->get($jobMatch[1]) === null) {
-            json_out(['ok' => false, 'error' => 'Job nicht gefunden.'], 404);
-        }
-        try {
-            $job = $store->request($jobMatch[1], $jobMatch[2], time());
-        } catch (JobTransitionException $error) {
-            json_out(['ok' => false, 'error' => 'Diese Aktion ist im aktuellen Job-Zustand nicht möglich.'], 409);
-        }
-        json_out(['ok' => true, 'job' => vc_job_public($job)]);
-    }
-
-    // Worker events are closed until worker enrollment and authentication exist.
-    if ($method === 'POST' && preg_match('#^/api/v1/jobs/[A-Za-z0-9_-]{1,64}/events$#', $path)) {
-        json_out(['ok' => false, 'error' => 'NOT_CONFIGURED: Kein authentifizierter Worker ist eingerichtet.'], 503);
-    }
+    // The whole job surface (user intents, worker claim/event/checkpoint protocol)
+    // lives in jobs_api.php. It authenticates workers against their own key and
+    // users against their session, and it never sets a terminal state itself.
+    vc_jobs_api($pdo, $path, $method);
 
     if ($method === 'POST' && $path === '/api/v1/sync') {
         auth_require_user();

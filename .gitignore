@@ -21,3 +21,4 @@ node_modules/
 /villacomputer/backend/site/data/
 /villacomputer/backend/work/data/
 *.tsbuildinfo
+local.properties

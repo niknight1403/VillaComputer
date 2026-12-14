@@ -36,6 +36,18 @@ const JOB_EVENT_PROGRESS = 'progress';
 const JOB_EVENT_FINISHED = 'finished';
 const JOB_EVENT_CANCEL_ACK = 'cancel_ack';
 const JOB_EVENT_EXPIRE = 'lease_expired';
+const JOB_EVENT_REQUEUE = 'requeue';
+
+// Error classification reported by a worker with a failure.
+const JOB_ERROR_TRANSIENT = 'transient'; // worth another attempt
+const JOB_ERROR_FATAL = 'fatal';         // retrying cannot help
+
+const JOB_SCHEMA_VERSION = 2;
+
+/** Job kinds are open-ended slugs; dispatch is decided by worker capability. */
+function job_kind_valid(string $kind): bool {
+    return (bool)preg_match('/^[a-z][a-z0-9_]{0,31}$/D', $kind);
+}
 
 final class JobTransitionException extends RuntimeException {}
 
@@ -56,12 +68,19 @@ function job_next_state(string $state, string $event, array $data = []): string 
             if ($state === JOB_RUNNING || $state === JOB_CANCEL_REQUESTED) return $state;
             break;
         case JOB_EVENT_FINISHED:
-            if ($state === JOB_RUNNING || $state === JOB_LEASED) {
-                return ($data['ok'] ?? false) === true ? JOB_SUCCEEDED : JOB_FAILED;
-            }
-            if ($state === JOB_CANCEL_REQUESTED) {
-                // The process finished before the cancel reached it: keep the real outcome.
-                return ($data['ok'] ?? false) === true ? JOB_SUCCEEDED : JOB_FAILED;
+            // A process that finished before the cancel reached it keeps its real
+            // outcome; that is why CANCEL_REQUESTED is handled the same way.
+            if ($state === JOB_RUNNING || $state === JOB_LEASED || $state === JOB_CANCEL_REQUESTED) {
+                if (($data['ok'] ?? false) === true) {
+                    return JOB_SUCCEEDED;
+                }
+                // Only an explicitly transient failure is retried. An unclassified
+                // failure keeps the original behaviour and ends the job as failed.
+                if (($data['error_class'] ?? '') === JOB_ERROR_TRANSIENT
+                    && (int)($data['attempts_left'] ?? 0) > 0) {
+                    return JOB_QUEUED;
+                }
+                return JOB_FAILED;
             }
             break;
         case JOB_EVENT_CANCEL_ACK:
@@ -112,7 +131,15 @@ final class JobStore {
                 lease_expires_at INTEGER,
                 progress REAL NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
-                owner_user_id INTEGER
+                owner_user_id INTEGER,
+                kind TEXT NOT NULL DEFAULT \'generic\',
+                payload TEXT NOT NULL DEFAULT \'{}\',
+                result TEXT,
+                result_hash TEXT,
+                error_class TEXT,
+                error_message TEXT,
+                dead_lettered_at INTEGER,
+                checkpoint_seq INTEGER NOT NULL DEFAULT 0
             )'
         );
         // Databases created before owner_user_id existed get the column added.
@@ -131,13 +158,138 @@ final class JobStore {
                 created_at INTEGER NOT NULL
             )'
         );
+        $this->migrate();
     }
 
-    public function create(string $jobId, int $maxAttempts, int $now, ?int $ownerUserId = null): void {
-        $stmt = $this->pdo->prepare(
-            'INSERT INTO jobs (id, state, attempts, max_attempts, updated_at, owner_user_id) VALUES (?, ?, 0, ?, ?, ?)'
+    /**
+     * Additive migration to schema version 2. A database that already holds
+     * rows is copied with VACUUM INTO and the copy is verified (integrity check,
+     * table presence, row counts) before a single column is added. If any of
+     * that fails the migration is refused instead of risking the only copy.
+     *
+     * @return string|null path of the verified backup, null for a fresh database
+     */
+    public function migrate(): ?string {
+        $columns = array_column($this->pdo->query('PRAGMA table_info(jobs)')->fetchAll(), 'name');
+        $wanted = [
+            'kind' => "TEXT NOT NULL DEFAULT 'generic'",
+            'payload' => "TEXT NOT NULL DEFAULT '{}'",
+            'result' => 'TEXT',
+            'result_hash' => 'TEXT',
+            'error_class' => 'TEXT',
+            'error_message' => 'TEXT',
+            'dead_lettered_at' => 'INTEGER',
+            'checkpoint_seq' => 'INTEGER NOT NULL DEFAULT 0',
+        ];
+        $missing = [];
+        foreach ($wanted as $name => $declaration) {
+            if (!in_array($name, $columns, true)) {
+                $missing[$name] = $declaration;
+            }
+        }
+        $hasCheckpoints = (bool)$this->pdo->query(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='job_checkpoints'"
+        )->fetchColumn();
+        if ($missing === [] && $hasCheckpoints) {
+            return null;
+        }
+
+        $backup = $this->backupBeforeMigration();
+
+        foreach ($missing as $name => $declaration) {
+            $this->pdo->exec("ALTER TABLE jobs ADD COLUMN $name $declaration");
+        }
+        $this->pdo->exec(
+            'CREATE TABLE IF NOT EXISTS job_checkpoints (
+                job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                data TEXT NOT NULL,
+                worker_id TEXT,
+                created_at INTEGER NOT NULL,
+                PRIMARY KEY (job_id, seq)
+            )'
         );
-        $stmt->execute([$jobId, JOB_QUEUED, max(1, $maxAttempts), $now, $ownerUserId]);
+        $this->pdo->exec('CREATE TABLE IF NOT EXISTS job_migrations (
+            version INTEGER PRIMARY KEY,
+            applied_at INTEGER NOT NULL,
+            backup TEXT
+        )');
+        $this->pdo->prepare('INSERT OR REPLACE INTO job_migrations (version, applied_at, backup) VALUES (?, ?, ?)')
+            ->execute([JOB_SCHEMA_VERSION, time(), $backup]);
+        return $backup;
+    }
+
+    /**
+     * Copy the live database before a schema change and prove the copy is usable.
+     * Returns null when there is no file to protect (fresh or in-memory database).
+     */
+    private function backupBeforeMigration(): ?string {
+        $file = '';
+        foreach ($this->pdo->query('PRAGMA database_list') as $row) {
+            if (($row['name'] ?? '') === 'main') {
+                $file = (string)($row['file'] ?? '');
+            }
+        }
+        if ($file === '' || !is_file($file)) {
+            return null;
+        }
+        $dir = dirname($file);
+        if (!is_writable($dir)) {
+            throw new RuntimeException('Migration abgelehnt: das Backup-Verzeichnis ist nicht beschreibbar.');
+        }
+        $target = $file . '.pre-job-v' . JOB_SCHEMA_VERSION . '.' . gmdate('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.bak';
+        $this->pdo->prepare('VACUUM INTO ?')->execute([$target]);
+        @chmod($target, 0600);
+        if (!is_file($target) || filesize($target) === 0) {
+            throw new RuntimeException('Migration abgelehnt: es wurde kein Backup geschrieben.');
+        }
+
+        $verify = new PDO('sqlite:' . $target, null, null, [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        try {
+            $integrity = (string)$verify->query('PRAGMA integrity_check')->fetchColumn();
+            if ($integrity !== 'ok') {
+                throw new RuntimeException('Migration abgelehnt: die Integritätsprüfung des Backups ist fehlgeschlagen.');
+            }
+            $tables = array_column($verify->query("SELECT name FROM sqlite_master WHERE type='table'")->fetchAll(), 'name');
+            foreach (['jobs', 'job_events'] as $table) {
+                if (!in_array($table, $tables, true)) {
+                    throw new RuntimeException("Migration abgelehnt: im Backup fehlt die Tabelle $table.");
+                }
+                $source = (int)$this->pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+                $copy = (int)$verify->query("SELECT COUNT(*) FROM $table")->fetchColumn();
+                if ($source !== $copy) {
+                    throw new RuntimeException("Migration abgelehnt: Zeilenzahl in $table weicht ab.");
+                }
+            }
+        } finally {
+            $verify = null;
+        }
+        return $target;
+    }
+
+    public function create(
+        string $jobId,
+        int $maxAttempts,
+        int $now,
+        ?int $ownerUserId = null,
+        string $kind = 'generic',
+        array $payload = []
+    ): void {
+        if (!job_kind_valid($kind)) {
+            throw new JobTransitionException("Invalid job kind '$kind'");
+        }
+        $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($encoded === false || strlen($encoded) > 16384) {
+            throw new JobTransitionException('Job payload must be JSON under 16 KiB');
+        }
+        $stmt = $this->pdo->prepare(
+            'INSERT INTO jobs (id, state, attempts, max_attempts, updated_at, owner_user_id, kind, payload)
+             VALUES (?, ?, 0, ?, ?, ?, ?, ?)'
+        );
+        $stmt->execute([$jobId, JOB_QUEUED, max(1, $maxAttempts), $now, $ownerUserId, $kind, $encoded]);
     }
 
     /**
@@ -207,9 +359,23 @@ final class JobStore {
                 $this->pdo->commit();
                 return $job;
             }
+            // A repeated result with a different event id is still the same result.
+            // This is checked before the lease, because a finished job no longer
+            // holds a lease and a lost response must not turn success into a 409.
+            $resultHash = null;
+            if ($type === JOB_EVENT_FINISHED && ($data['ok'] ?? false) === true) {
+                $resultHash = $this->resultHash($data['result'] ?? null);
+                if ($resultHash !== null && $job['result_hash'] === $resultHash
+                    && in_array($job['state'], [JOB_SUCCEEDED, JOB_FAILED], true)) {
+                    $this->pdo->commit();
+                    return $job;
+                }
+            }
+
             if ($type !== JOB_EVENT_EXPIRE && $job['state'] !== JOB_QUEUED && $job['worker_id'] !== $workerId) {
                 throw new JobTransitionException('Event from a worker that does not hold the lease');
             }
+
             $from = (string)$job['state'];
             $to = job_next_state($from, $type, $data + [
                 'attempts_left' => (int)$job['max_attempts'] - (int)$job['attempts'],
@@ -219,6 +385,12 @@ final class JobStore {
             $workerOut = $job['worker_id'];
             $attempts = (int)$job['attempts'];
             $progress = (float)$job['progress'];
+            $result = $job['result'];
+            $storedHash = $job['result_hash'];
+            $errorClass = $job['error_class'];
+            $errorMessage = $job['error_message'];
+            $deadLettered = $job['dead_lettered_at'];
+
             if ($type === JOB_EVENT_LEASE) {
                 $attempts++;
                 $workerOut = $workerId;
@@ -226,14 +398,42 @@ final class JobStore {
                 $progress = 0.0;
             } elseif ($type === JOB_EVENT_PROGRESS) {
                 $progress = max(0.0, min(1.0, (float)($data['progress'] ?? $progress)));
-            } elseif ($to === JOB_QUEUED || $to === JOB_SUCCEEDED || $to === JOB_FAILED || $to === JOB_CANCELLED) {
+            } elseif ($to === JOB_QUEUED) {
                 $workerOut = null;
+                $leaseUntil = null;
+                $progress = 0.0;
+            } elseif ($to === JOB_SUCCEEDED || $to === JOB_FAILED || $to === JOB_CANCELLED) {
+                $workerOut = null;
+                $leaseUntil = null;
+            }
+
+            if ($type === JOB_EVENT_FINISHED) {
+                if ($to === JOB_SUCCEEDED) {
+                    $result = $resultHash === null ? null : json_encode($data['result'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                    $storedHash = $resultHash;
+                    $progress = 1.0;
+                    $errorClass = null;
+                    $errorMessage = null;
+                } else {
+                    $errorClass = (string)($data['error_class'] ?? JOB_ERROR_FATAL);
+                    $errorMessage = (string)($data['error_message'] ?? '');
+                }
+                if ($to === JOB_QUEUED) {
+                    // Transient failure: the attempt is spent, the work is not lost.
+                    $progress = 0.0;
+                }
+                if ($to === JOB_FAILED) {
+                    $deadLettered = $now;
+                }
             }
 
             $upd = $this->pdo->prepare(
-                'UPDATE jobs SET state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, progress = ?, updated_at = ? WHERE id = ?'
+                'UPDATE jobs SET state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, progress = ?,
+                 result = ?, result_hash = ?, error_class = ?, error_message = ?, dead_lettered_at = ?, updated_at = ?
+                 WHERE id = ?'
             );
-            $upd->execute([$to, $attempts, $workerOut, $leaseUntil, $progress, $now, $jobId]);
+            $upd->execute([$to, $attempts, $workerOut, $leaseUntil, $progress,
+                $result, $storedHash, $errorClass, $errorMessage, $deadLettered, $now, $jobId]);
 
             $ev = $this->pdo->prepare(
                 'INSERT INTO job_events (event_id, job_id, type, from_state, to_state, worker_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -246,6 +446,15 @@ final class JobStore {
             $this->pdo->rollBack();
             throw $e;
         }
+    }
+
+    /** Canonical hash of a result, so a retried delivery is recognised. */
+    private function resultHash(mixed $result): ?string {
+        if ($result === null) {
+            return null;
+        }
+        $encoded = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return $encoded === false ? null : hash('sha256', $encoded);
     }
 
     /** Client-side intent: cancel or restart. */
@@ -270,6 +479,150 @@ final class JobStore {
                 'INSERT INTO job_events (event_id, job_id, type, from_state, to_state, worker_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)'
             );
             $ev->execute([bin2hex(random_bytes(16)), $jobId, 'request_' . $action, $from, $to, $now]);
+            $this->pdo->commit();
+            return $this->get($jobId);
+        } catch (Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /**
+     * Hand the oldest queued job of a supported kind to a worker and lease it.
+     * Runs as one immediate transaction, so two workers polling at the same
+     * moment can never receive the same job.
+     *
+     * @param string[] $kinds job kinds the calling worker can actually execute
+     */
+    public function claimNext(string $workerId, array $kinds, int $now, int $leaseSeconds = 60): ?array {
+        if ($leaseSeconds < 5 || $leaseSeconds > 3600) {
+            throw new JobTransitionException('Lease length must be between 5 and 3600 seconds');
+        }
+        $wanted = [];
+        foreach ($kinds as $kind) {
+            if (is_string($kind) && job_kind_valid($kind)) {
+                $wanted[$kind] = true;
+            }
+        }
+        if ($wanted === []) {
+            return null;
+        }
+        $wanted = array_keys($wanted);
+
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $placeholders = implode(',', array_fill(0, count($wanted), '?'));
+            $query = $this->pdo->prepare(
+                "SELECT id, attempts FROM jobs WHERE state = ? AND kind IN ($placeholders)
+                 ORDER BY updated_at ASC, rowid ASC LIMIT 1"
+            );
+            $query->execute(array_merge([JOB_QUEUED], $wanted));
+            $candidate = $query->fetch();
+            $query->closeCursor();
+            if ($candidate === false) {
+                $this->pdo->exec('COMMIT');
+                return null;
+            }
+            $jobId = (string)$candidate['id'];
+            $update = $this->pdo->prepare(
+                'UPDATE jobs SET state = ?, attempts = ?, worker_id = ?, lease_expires_at = ?, progress = 0, updated_at = ?
+                 WHERE id = ? AND state = ?'
+            );
+            $update->execute([JOB_LEASED, (int)$candidate['attempts'] + 1, $workerId, $now + $leaseSeconds, $now, $jobId, JOB_QUEUED]);
+            if ($update->rowCount() !== 1) {
+                $this->pdo->exec('ROLLBACK');
+                return null;
+            }
+            $event = $this->pdo->prepare(
+                'INSERT INTO job_events (event_id, job_id, type, from_state, to_state, worker_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+            );
+            $event->execute([bin2hex(random_bytes(16)), $jobId, JOB_EVENT_LEASE, JOB_QUEUED, JOB_LEASED, $workerId, $now]);
+            $this->pdo->exec('COMMIT');
+            return $this->get($jobId);
+        } catch (Throwable $e) {
+            $this->pdo->exec('ROLLBACK');
+            throw $e;
+        }
+    }
+
+    /**
+     * Store a checkpoint for a job this worker holds the lease on. Sequence
+     * numbers must strictly increase, so an older attempt cannot overwrite the
+     * progress of a newer one.
+     */
+    public function saveCheckpoint(string $jobId, string $workerId, int $seq, array $data, int $now): array {
+        $this->pdo->beginTransaction();
+        try {
+            $job = $this->get($jobId);
+            if ($job === null) {
+                throw new JobTransitionException("Unknown job '$jobId'");
+            }
+            if (!in_array($job['state'], [JOB_LEASED, JOB_RUNNING, JOB_CANCEL_REQUESTED], true)) {
+                throw new JobTransitionException("No active lease in state '{$job['state']}'");
+            }
+            if ((string)$job['worker_id'] !== $workerId) {
+                throw new JobTransitionException('Checkpoint from a worker that does not hold the lease');
+            }
+            if ((int)$job['lease_expires_at'] < $now) {
+                throw new JobTransitionException('Lease already expired');
+            }
+            if ($seq <= (int)$job['checkpoint_seq']) {
+                throw new JobTransitionException('Checkpoint sequence must increase');
+            }
+            $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            if ($encoded === false || strlen($encoded) > 16384) {
+                throw new JobTransitionException('Checkpoint payload must be JSON under 16 KiB');
+            }
+            $this->pdo->prepare('INSERT INTO job_checkpoints (job_id, seq, data, worker_id, created_at) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$jobId, $seq, $encoded, $workerId, $now]);
+            $this->pdo->prepare('UPDATE jobs SET checkpoint_seq = ?, updated_at = ? WHERE id = ?')
+                ->execute([$seq, $now, $jobId]);
+            $this->pdo->commit();
+            return $this->get($jobId);
+        } catch (Throwable $e) {
+            $this->pdo->rollBack();
+            throw $e;
+        }
+    }
+
+    /** @return array<int, array{seq:int, data:string, worker_id:?string, created_at:int}> */
+    public function checkpoints(string $jobId, int $limit = 20): array {
+        $stmt = $this->pdo->prepare('SELECT seq, data, worker_id, created_at FROM job_checkpoints WHERE job_id = ? ORDER BY seq ASC LIMIT ?');
+        $stmt->execute([$jobId, max(1, $limit)]);
+        return $stmt->fetchAll();
+    }
+
+    /** Failed jobs that used up every attempt and wait for a human decision. */
+    public function deadLetters(int $limit = 100): array {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM jobs WHERE state = ? AND dead_lettered_at IS NOT NULL ORDER BY dead_lettered_at DESC LIMIT ?'
+        );
+        $stmt->execute([JOB_FAILED, max(1, $limit)]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * Move a dead-lettered job back to the queue with a full attempt budget.
+     * Checkpoints are kept, so a worker can resume instead of restarting.
+     */
+    public function requeue(string $jobId, int $now): array {
+        $this->pdo->beginTransaction();
+        try {
+            $job = $this->get($jobId);
+            if ($job === null) {
+                throw new JobTransitionException("Unknown job '$jobId'");
+            }
+            if ($job['state'] !== JOB_FAILED || $job['dead_lettered_at'] === null) {
+                throw new JobTransitionException("Only dead-lettered jobs can be requeued, not state '{$job['state']}'");
+            }
+            $this->pdo->prepare(
+                'UPDATE jobs SET state = ?, attempts = 0, worker_id = NULL, lease_expires_at = NULL, progress = 0,
+                 result = NULL, result_hash = NULL, error_class = NULL, error_message = NULL, dead_lettered_at = NULL,
+                 updated_at = ? WHERE id = ?'
+            )->execute([JOB_QUEUED, $now, $jobId]);
+            $this->pdo->prepare(
+                'INSERT INTO job_events (event_id, job_id, type, from_state, to_state, worker_id, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)'
+            )->execute([bin2hex(random_bytes(16)), $jobId, JOB_EVENT_REQUEUE, JOB_FAILED, JOB_QUEUED, $now]);
             $this->pdo->commit();
             return $this->get($jobId);
         } catch (Throwable $e) {
