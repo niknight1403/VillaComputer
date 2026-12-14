@@ -47,3 +47,16 @@ und die Übernahme eines abgelaufenen Auftrags. Die Datenbank wird danach gelös
 
 Der allgemeine Synchronisationsdienst, KI-Inferenz und die Steuerung beliebiger
 Prozesse bleiben deaktiviert. Ein grüner Testlauf bestätigt keine Live-Bereitstellung.
+
+### Auftragsannahme steuern
+
+Im Android-Dashboard können Administratoren die Auftragsannahme für jeden
+Rechner einzeln pausieren und fortsetzen. Die Einstellung bleibt in SQLite
+unter der Worker-ID gespeichert. Der Rechner meldet weiterhin seine Hardware
+und darf einen bereits übernommenen Auftrag abschließen. Neue Aufträge
+bleiben in der Warteschlange, bis ein freier, aktiver Rechner sie übernimmt.
+Die Pause betrifft ausschließlich die Zuteilung von Aufgaben im Backend.
+Sie ist kein Entzug des gemeinsamen Worker-Schlüssels.
+
+Nach erfolgreichem Android-Build steht die Debug-APK im jeweiligen
+GitHub-Actions-Lauf sieben Tage als Artefakt VillaComputer-debug bereit.

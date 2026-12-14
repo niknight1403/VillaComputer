@@ -10,6 +10,10 @@ function vc_compute_schema(PDO $pdo): void {
         cpu_count INTEGER NOT NULL,
         memory_mb INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS vc_intake (
+        worker TEXT PRIMARY KEY REFERENCES vc_workers(worker) ON DELETE CASCADE,
+        paused INTEGER NOT NULL CHECK(paused IN (0,1))
+    );
     CREATE TABLE IF NOT EXISTS vc_jobs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -55,8 +59,9 @@ function vc_heartbeat(PDO $pdo, string $worker, int $cpu, int $memory): ?array {
             WHERE status='running' AND lease_until <= ?")->execute([$now]);
         $query = $pdo->prepare("SELECT id, kind FROM vc_jobs WHERE status='queued'
             AND NOT EXISTS (SELECT 1 FROM vc_jobs WHERE status='running' AND worker=?)
+            AND NOT EXISTS (SELECT 1 FROM vc_intake WHERE worker=? AND paused=1)
             ORDER BY id LIMIT 1");
-        $query->execute([$worker]);
+        $query->execute([$worker, $worker]);
         $job = $query->fetch(PDO::FETCH_ASSOC);
         $query->closeCursor();
         if ($job) {
@@ -76,7 +81,7 @@ function vc_compute(PDO $pdo, string $path, string $method): void {
     $prefix = '/api/v1/compute/';
     if (!str_starts_with($path, $prefix)) return;
     $route = substr($path, strlen($prefix));
-    if (!in_array($route, ['heartbeat', 'result', 'jobs', 'status'], true)) {
+    if (!in_array($route, ['heartbeat', 'result', 'jobs', 'status', 'intake'], true)) {
         json_out(['ok' => false, 'error' => 'Unbekannte Compute-Route.'], 404);
     }
     if ($method !== ($route === 'status' ? 'GET' : 'POST')) {
@@ -124,6 +129,22 @@ function vc_compute(PDO $pdo, string $path, string $method): void {
         json_out(['ok' => false, 'error' => 'Administratorzugriff erforderlich.'], 403);
     }
     vc_compute_schema($pdo);
+    if ($route === 'intake') {
+        $input = json_in();
+        $worker = $input['worker'] ?? null;
+        $paused = $input['paused'] ?? null;
+        if (!is_string($worker) || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D', $worker) || !is_bool($paused)) {
+            json_out(['ok' => false, 'error' => 'Worker-ID und boolescher Pausenstatus erforderlich.'], 422);
+        }
+        $update = $pdo->prepare('INSERT INTO vc_intake(worker, paused)
+            SELECT worker, ? FROM vc_workers WHERE worker=?
+            ON CONFLICT(worker) DO UPDATE SET paused=excluded.paused');
+        $update->execute([(int)$paused, $worker]);
+        if ($update->rowCount() !== 1) {
+            json_out(['ok' => false, 'error' => 'Worker unbekannt.'], 404);
+        }
+        json_out(['ok' => true, 'worker' => $worker, 'paused' => $paused]);
+    }
     if ($route === 'jobs') {
         if ((json_in()['kind'] ?? null) !== 'diagnostics') {
             json_out(['ok' => false, 'error' => 'Nur diagnostics ist verfügbar.'], 422);
@@ -136,8 +157,12 @@ function vc_compute(PDO $pdo, string $path, string $method): void {
     }
 
     $now = time();
-    $workers = $pdo->query('SELECT worker, last_seen, cpu_count, memory_mb FROM vc_workers
+    $workers = $pdo->query('SELECT worker, last_seen, cpu_count, memory_mb, COALESCE(paused,0) AS paused
+        FROM vc_workers LEFT JOIN vc_intake USING(worker)
         ORDER BY last_seen DESC, worker LIMIT 100')->fetchAll(PDO::FETCH_ASSOC);
+    foreach ($workers as $i => $row) {
+        $workers[$i]['paused'] = (bool)$row['paused'];
+    }
     $jobs = $pdo->prepare("SELECT id, kind, output,
         CASE WHEN status='running' AND lease_until <= ? THEN 'queued' ELSE status END AS status,
         CASE WHEN lease_until <= ? THEN '' ELSE COALESCE(worker, '') END AS worker

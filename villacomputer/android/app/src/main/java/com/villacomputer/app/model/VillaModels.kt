@@ -317,6 +317,7 @@ data class WorkerHeartbeat(
     @SerialName("last_seen") val lastSeen: Long,
     @SerialName("cpu_count") val cpuCount: Int,
     @SerialName("memory_mb") val memoryMb: Long,
+    val paused: Boolean? = null,
 )
 
 @Serializable

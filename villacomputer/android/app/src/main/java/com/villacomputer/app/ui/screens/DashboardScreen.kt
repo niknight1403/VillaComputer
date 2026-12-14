@@ -34,6 +34,7 @@ fun DashboardScreen(
     onOpenAlerts: () -> Unit,
     onRefresh: () -> Unit,
     onDiagnostics: () -> Unit,
+    onIntake: (String, Boolean) -> Unit,
 ) {
     val vc = LocalVillaColors.current
     val summary = ui.state.summary
@@ -85,7 +86,7 @@ fun DashboardScreen(
         }
 
         item {
-            WorkerPanel(ui, onRefresh, onDiagnostics) { onOpenSubModule(SubModule.SETTINGS) }
+            WorkerPanel(ui, onRefresh, onDiagnostics, onIntake) { onOpenSubModule(SubModule.SETTINGS) }
         }
 
         // Only display cluster health if the separate cluster API reports actual nodes.
@@ -308,6 +309,7 @@ private fun WorkerPanel(
     ui: VillaUiState,
     onRefresh: () -> Unit,
     onDiagnostics: () -> Unit,
+    onIntake: (String, Boolean) -> Unit,
     onAccount: () -> Unit,
 ) {
     val vc = LocalVillaColors.current
@@ -333,6 +335,17 @@ private fun WorkerPanel(
                 status.workers.forEach { node ->
                     Spacer(Modifier.height(8.dp))
                     Text(node.worker, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = { node.paused?.let { onIntake(node.worker, !it) } },
+                        enabled = node.paused != null && ui.updatingWorker == null,
+                    ) {
+                        Text(when {
+                            ui.updatingWorker == node.worker -> "Ändere Auftragsannahme …"
+                            node.paused == null -> "Steuerung nicht verfügbar"
+                            node.paused == true -> "Auftragsannahme fortsetzen"
+                            else -> "Auftragsannahme pausieren"
+                        })
+                    }
                     Text("${node.cpuCount} CPUs · ${node.memoryMb} MB RAM", fontSize = 13.sp)
                     Text("Letzte Meldung ${formatRelativeDe(node.lastSeen)}", color = vc.mutedText, fontSize = 12.sp)
                 }

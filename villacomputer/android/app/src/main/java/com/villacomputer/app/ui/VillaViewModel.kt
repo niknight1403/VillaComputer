@@ -41,6 +41,7 @@ data class VillaUiState(
     val workerStatus: WorkerStatus? = null,
     val workerError: String? = null,
     val submittingDiagnostics: Boolean = false,
+    val updatingWorker: String? = null,
     val isOnline: Boolean = false,
     val isRefreshing: Boolean = false,
     val lastSyncTimeSec: Long = 0L,
@@ -256,6 +257,32 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setIntake(worker: String, paused: Boolean) {
+        val ui = _uiState.value
+        if (ui.user?.role != "admin" || !ui.isOnline || ui.updatingWorker != null) return
+        val node = ui.workerStatus?.workers?.firstOrNull { it.worker == worker } ?: return
+        if (node.paused == null || node.paused == paused) return
+        val token = repo.loadToken() ?: return
+        _uiState.update { it.copy(updatingWorker = worker) }
+        viewModelScope.launch {
+            val result = runCatching { ApiClient.setIntake(ui.settings.baseUrl, token, worker, paused) }
+            if (!isActive || token != repo.loadToken()) return@launch
+            _uiState.update {
+                it.copy(
+                    updatingWorker = null,
+                    workerStatus = null,
+                    bannerMessage = when {
+                        result.isFailure -> "Änderung der Auftragsannahme nicht bestätigt."
+                        paused -> "$worker nimmt keine neuen Aufträge an. Laufende Aufträge bleiben aktiv."
+                        else -> "$worker nimmt wieder Aufträge an."
+                    },
+                )
+            }
+            workerRefresh?.cancel()
+            refreshWorkers()
+        }
+    }
+
     fun queueDiagnostics() {
         val ui = _uiState.value
         if (ui.user?.role != "admin" || !ui.isOnline || ui.submittingDiagnostics) return
@@ -425,7 +452,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
                     workerRefresh?.cancel()
                     _uiState.update {
                         it.copy(user = res.data, bannerMessage = res.message, workerStatus = null,
-                            workerError = null, submittingDiagnostics = false, isOnline = false)
+                            workerError = null, submittingDiagnostics = false, updatingWorker = null, isOnline = false)
                     }
                     refreshNow()
                 }
@@ -442,7 +469,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     user = null,
-                    workerStatus = null, workerError = null, submittingDiagnostics = false,
+                    workerStatus = null, workerError = null, submittingDiagnostics = false, updatingWorker = null,
                     isOnline = false,
                     bannerMessage = "Abgemeldet – Token lokal und auf dem Server widerrufen.",
                 )

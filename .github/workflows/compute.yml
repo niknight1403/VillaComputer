@@ -27,3 +27,10 @@ jobs:
           cache: gradle
       - working-directory: villacomputer/android
         run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
+      - name: Save tested debug build
+        uses: actions/upload-artifact@v4
+        with:
+          name: VillaComputer-debug
+          path: villacomputer/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

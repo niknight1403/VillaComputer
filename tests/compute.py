@@ -35,7 +35,7 @@ def run(directory):
             headers['X-VC-Bootstrap-Token'] = bootstrap
         try:
             route = '/api/v1/' + path
-            if path in ('compute/jobs', 'compute/status', 'auth/login'):
+            if path in ('compute/jobs', 'compute/status', 'compute/intake', 'auth/login'):
                 route = '/api.php?route=' + route.replace('/', '%2F')
             conn.request('GET' if body is None else 'POST', route,
                          None if body is None else json.dumps(body), headers)
@@ -78,6 +78,28 @@ def run(directory):
             assert result['worker'] == 'local' and 'lease' not in result
             assert json.loads(result['output'])['cpu_count'] == os.cpu_count()
             assert call('health')['capabilities']['compute_workers'] == 'ONLINE'
+        pause = dict(worker='local', paused=True)
+        call('compute/intake', pause, key, 401)
+        call('compute/intake', dict(pause, worker='unknown'), token, 404)
+        call('compute/intake', dict(pause, paused='false'), token, 422)
+        for _ in range(2):
+            assert call('compute/intake', pause, token)['ok']
+        pending = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        local = dict(heartbeat, worker='local', cpu_count=8)
+        assert call('compute/heartbeat', local, key)['job'] is None
+        state = call('compute/status', token=token)
+        assert state['jobs'][0]['status'] == 'queued'
+        worker = next(w for w in state['workers'] if w['worker'] == 'local')
+        assert worker['paused'] is True and worker['cpu_count'] == 8
+        other = call('compute/heartbeat', heartbeat, key)['job']
+        assert other['id'] == pending['id']
+        call('compute/intake', dict(pause, worker='first'), token)
+        call('compute/result', dict(worker='first', id=other['id'], lease=other['lease'], output='ok'), key)
+        call('compute/intake', dict(pause, paused=False), token)
+        resumed = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        assert call('compute/heartbeat', local, key)['job']['id'] == resumed['id']
+        state = call('compute/status', token=token)
+        assert next(w for w in state['workers'] if w['worker'] == 'local')['paused'] is False
         call('auth/logout', {}, token)
         call('compute/status', token=token, expected=401)
     finally:

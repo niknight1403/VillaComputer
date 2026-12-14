@@ -135,6 +135,16 @@ object ApiClient {
         }
     }
 
+    internal fun intakeBody(worker: String, paused: Boolean): String = buildJsonObject {
+        put("worker", worker)
+        put("paused", paused)
+    }.toString()
+
+    suspend fun setIntake(baseUrl: String, token: String, worker: String, paused: Boolean) {
+        val response = postMutation(baseUrl, token, "/api/v1/compute/intake", intakeBody(worker, paused))
+        check(response.ok) { "Änderung der Auftragsannahme wurde nicht bestätigt." }
+    }
+
     suspend fun queueDiagnostics(baseUrl: String, token: String) {
         val response = postMutation(baseUrl, token, "/api/v1/compute/jobs", """{"kind":"diagnostics"}""")
         check(response.ok) { "Diagnose wurde nicht bestätigt." }
