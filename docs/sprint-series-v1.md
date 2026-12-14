@@ -292,5 +292,17 @@ fehlende Bestätigungen lassen Aufträge in der Warteschlange. Der lokale
 SQLite-Test belegt auch den Schutz neu angelegter Zeilen gleicher ID.
 Das Produktions-Backend wird nicht geändert oder für Mutationen aktiviert.
 
+Nachweis 020: [PR #42](https://github.com/niknight1403/VillaComputer/pull/42),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49421555428).
+XML und Emulatorbeleg getrennt per SHA-256 abgeglichen.
+
+## 021 – Verspätete Synchronisierung nicht auf neue Sitzungen anwenden
+
+Ein alter Sync-Aufruf kann nach einem Sitzungswechsel weder die neue
+Anmeldung löschen noch Aufträge bestätigen oder als fehlgeschlagen markieren.
+Coroutine-Abbruch wird weitergereicht und zählt nicht als Fehlversuch.
+Bei Netzwerkfehlern werden nur noch identische Zeilen aus dem ursprünglichen
+Batch markiert. Kein Produktivsync wird aktiviert.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
