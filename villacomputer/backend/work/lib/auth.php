@@ -63,6 +63,16 @@ function auth_revoke_token(string $token): void {
     }
 }
 
+/**
+ * Revokes every active session of one user, e.g. after a password change.
+ * Returns the number of sessions removed. The user record is not touched.
+ */
+function auth_revoke_all_for_user(int $userId): int {
+    $stmt = auth_init()->prepare('DELETE FROM auth_tokens_secure WHERE user_id = ?');
+    $stmt->execute([$userId]);
+    return $stmt->rowCount();
+}
+
 function auth_issue_token(int $userId, string $deviceName = 'Android-Konsole', int $ttlSeconds = 3600): string {
     $pdo = auth_init();
     $token = bin2hex(random_bytes(24));
