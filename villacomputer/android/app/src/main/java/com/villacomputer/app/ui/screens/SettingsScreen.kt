@@ -1,6 +1,8 @@
 package com.villacomputer.app.ui.screens
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,7 +32,7 @@ fun SettingsScreen(
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onTestHealth: () -> Unit,
     onFlushSync: () -> Unit,
-    onLogin: (String, String) -> Unit,
+    onLogin: (String, String, String?) -> Unit,
     onLogout: () -> Unit,
 ) {
     val vc = LocalVillaColors.current
@@ -261,8 +263,8 @@ fun SettingsScreen(
     if (showAuthDialog) {
         AuthAccountDialog(
             onDismiss = { showAuthDialog = false },
-            onLogin = { u, p ->
-                onLogin(u, p)
+            onLogin = { u, p, code ->
+                onLogin(u, p, code)
                 showAuthDialog = false
             },
         )
@@ -293,16 +295,18 @@ private fun AlertToggleRow(
 @Composable
 private fun AuthAccountDialog(
     onDismiss: () -> Unit,
-    onLogin: (String, String) -> Unit,
+    onLogin: (String, String, String?) -> Unit,
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var setupMode by remember { mutableStateOf(false) }
+    var setupCode by remember { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Anmelden", fontWeight = FontWeight.Bold) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
@@ -318,11 +322,37 @@ private fun AuthAccountDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                TextButton(onClick = {
+                    setupMode = !setupMode
+                    setupCode = ""
+                    if (setupMode && username.isBlank()) username = "niknight1403"
+                }) { Text(if (setupMode) "Normale Anmeldung" else "Administrator erstmals einrichten") }
+                if (setupMode) {
+                    Text("Das gewählte Passwort gilt auch für spätere Anmeldungen.")
+                    OutlinedTextField(
+                        value = setupCode,
+                        onValueChange = { setupCode = it },
+                        label = { Text("Einmaliger Einrichtungscode") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onLogin(username.trim(), password) }) {
-                Text("Anmelden")
+            Button(
+                enabled = username.isNotBlank() && password.isNotEmpty() &&
+                    (!setupMode || setupCode.trim().matches(Regex("[0-9a-fA-F]{64}"))),
+                onClick = {
+                    val chosen = password
+                    val code = if (setupMode) setupCode.trim() else null
+                    password = ""
+                    setupCode = ""
+                    onLogin(username.trim(), chosen, code)
+                },
+            ) {
+                Text(if (setupMode) "Einrichten und anmelden" else "Anmelden")
             }
         },
         dismissButton = {

@@ -209,7 +209,7 @@ fun VillaComputerAppRoot(
                         onUpdateSettings = { fn -> vm.updateSettings(fn) },
                         onTestHealth = { vm.testBackendHealth() },
                         onFlushSync = { vm.flushSyncQueue() },
-                        onLogin = { u, p -> vm.login(u, p) },
+                        onLogin = { u, p, code -> vm.login(u, p, code) },
                         onLogout = { vm.logout() },
                     )
                     null -> when (ui.selectedTab) {

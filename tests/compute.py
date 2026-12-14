@@ -24,18 +24,18 @@ def run(directory, shared):
     key = secrets.token_hex(32)
     bootstrap = secrets.token_hex(32)
     server = subprocess.Popen(['php', '-S', address, 'api.php'], cwd=site,
-                              env=dict(os.environ, VC_DATA_DIR=str(site / "data"), VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_WORKER_KEY=key if shared else ""))
+                              env=dict(os.environ, VC_DATA_DIR=str(site / "data"), VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_ADMIN_BOOTSTRAP_USERNAME='niknight1403', VC_WORKER_KEY=key if shared else ""))
 
-    def call(path, body=None, token='', expected=200):
-        conn = http.client.HTTPConnection(address, timeout=5)
+    def call(path, body=None, token='', expected=200, target=None, setup_code=None):
+        conn = http.client.HTTPConnection(target or address, timeout=5)
         headers = {'Content-Type': 'application/json'}
         if token:
             headers['Authorization'] = 'Bearer ' + token
         if path == 'auth/bootstrap':
-            headers['X-VC-Bootstrap-Token'] = bootstrap
+            headers['X-VC-Bootstrap-Token'] = bootstrap if setup_code is None else setup_code
         try:
             route = '/api/v1/' + path
-            if path in ('compute/jobs', 'compute/status', 'compute/intake', 'compute/invite', 'compute/revoke', 'auth/login'):
+            if path.startswith('jobs') or path in ('compute/jobs', 'compute/status', 'compute/intake', 'compute/invite', 'compute/revoke', 'auth/login'):
                 route = '/api.php?route=' + route.replace('/', '%2F')
             conn.request('GET' if body is None else 'POST', route,
                          None if body is None else json.dumps(body), headers)
@@ -55,10 +55,20 @@ def run(directory, shared):
         else:
             raise RuntimeError('PHP did not start')
         assert health['capabilities']['compute_workers'] == ('OFFLINE' if shared else 'NOT_CONFIGURED')
-        credentials = dict(username='operator', password=secrets.token_hex(24))
-        call('auth/bootstrap', credentials, expected=201)
-        call('auth/bootstrap', credentials, expected=409)
-        token = call('auth/login', dict(credentials, device_id='android'))['token']
+        credentials = dict(username='niknight1403', password=secrets.token_hex(24))
+        call('auth/login', credentials, expected=401)  # Name alone cannot claim the admin account.
+        call('auth/bootstrap', credentials, setup_code='0' * 64, expected=401)
+        call('auth/bootstrap', dict(credentials, username='undesired-account'), expected=401)
+        call('auth/bootstrap', dict(credentials, password='a' * 73), expected=422)
+        created = call('auth/bootstrap', credentials, expected=201)['user']
+        assert created['username'] == credentials['username'] and created['role'] == 'admin'
+        replacement_password = secrets.token_hex(24)
+        call('auth/bootstrap', dict(credentials, password=replacement_password), expected=409)
+        call('auth/login', dict(credentials, password=replacement_password), expected=401)
+        login = call('auth/login', dict(credentials, device_id='android'))
+        token = login['token']
+        assert login['user']['id'] == created['id'] and login['user']['role'] == 'admin'
+        assert call('auth/me', token=token)['user']['role'] == 'admin'
         call('compute/status', expected=401)
         identity = dict(worker='paired')
         pulse = dict(identity, cpu_count=2, memory_mb=1024)
@@ -91,6 +101,71 @@ def run(directory, shared):
         assert status['workers'][0]['access'] == 'individual'
         assert status['jobs'][0]['status'] == 'completed'
         assert call('health')['capabilities']['compute_workers'] == 'ONLINE'
+
+        # Same URL shape and permissions as Android. Use an actual worker audit
+        # and a fresh isolated database; no fabricated resource readings or LLM.
+        policy_path = 'jobs/optimization-policy'
+        call(policy_path, expected=401)
+        before_policy = call(policy_path, token=token)['policy']
+        audit_id = 'integration-optimization-audit'
+        review_path = f'jobs/{audit_id}/optimization-review'
+        call('jobs', dict(id=audit_id, kind='optimization_audit', payload={}, max_attempts=1), token, 201)
+        call(review_path, token=token, expected=409)
+        audit_env = {
+            'PATH': os.environ['PATH'], 'PYTHONDONTWRITEBYTECODE': '1',
+            'VC_BASE_URL': 'http://' + address, 'VC_WORKER_ID': 'paired',
+            'VC_KEY_FILE': str(keyfile), 'VC_WORKSPACE': str(directory),
+        }
+        run_audit = subprocess.run(cli + ['--once', '--kinds', 'optimization_audit'],
+                                   env=audit_env, capture_output=True, text=True,
+                                   check=True, timeout=15)
+        assert f'completed {audit_id}' in run_audit.stdout
+        job = next(item for item in call('jobs', token=token)['jobs'] if item['id'] == audit_id)
+        assert job['state'] == 'SUCCEEDED'
+        review = call(review_path, token=token)['review']
+        assert review['job_id'] == audit_id and review['mode'] == 'planning_only'
+        assert review['execution_allowed'] is False
+        assert len(review['report_hash']) == 64 and len(bytes.fromhex(review['report_hash'])) == 32
+        assert before_policy == call(policy_path, token=token)['policy']
+        print('Autopilot: real read-only worker audit, protected review, policy unchanged.', flush=True)
+
+        # Rehearse on private fresh paths, never replace the running database.
+        vault = Path(directory) / 'restore-rehearsal'
+        vault.mkdir(mode=0o700)
+        snapshot = vault / 'snapshot.db'
+        restored_dir = vault / 'restored'
+        restored_dir.mkdir(mode=0o700)
+        copy_cli = [sys.executable, '-B', root / 'scripts/sqlite_rollout_copy.py']
+        result = subprocess.run(copy_cli + [site / 'data/app.db', snapshot, '--web-root', site],
+                                timeout=40, capture_output=True, text=True, check=True)
+        sha = result.stdout.strip().split()[-1]
+        subprocess.run(copy_cli + [snapshot, restored_dir / 'app.db', '--web-root', site,
+                                   '--restore-sha256', sha], timeout=40, capture_output=True, check=True)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            restored_target = '127.0.0.1:%d' % sock.getsockname()[1]
+        restored_server = subprocess.Popen(['php', '-S', restored_target, 'api.php'], cwd=site,
+                                           env=dict(os.environ, VC_DATA_DIR=str(restored_dir),
+                                                    VC_ADMIN_BOOTSTRAP_TOKEN='', VC_WORKER_KEY=''))
+        try:
+            for attempt in range(100):
+                try:
+                    assert call('health', target=restored_target)['schema_version'] == '1.3'
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(.05)
+            else:
+                raise RuntimeError('restored PHP backend did not start')
+            call(review_path, expected=401, target=restored_target)
+            restored_token = call('auth/login', dict(credentials, device_id='restore-test'),
+                                  target=restored_target)['token']
+            recovered = call(review_path, token=restored_token, target=restored_target)['review']
+            assert recovered['report_hash'] == review['report_hash']
+            print('Restore: fresh PHP instance, admin sign-in and matching audit report hash.', flush=True)
+        finally:
+            restored_server.terminate()
+            restored_server.wait(timeout=5)
+
         with sqlite3.connect(site / 'data/app.db') as db:
             dump = '\n'.join(db.iterdump())
         for value in (code, secret):
@@ -121,7 +196,7 @@ def run(directory, shared):
         call('compute/heartbeat', {}, token, 401)
         call('compute/jobs', {'kind': 'shell'}, token, 422)
         call('jobs', dict(id='general'), token, 201)
-        general = call('state', token=token)['jobs'][0]
+        general = next(item for item in call('state', token=token)['jobs'] if item['id'] == 'general')
         assert general['status'] == 'WARTEND' and general['state'] == 'QUEUED'
         assert all(isinstance(general[k], str) for k in ('title', 'job_type', 'priority'))
         # The public view must describe the real queue, not a placeholder label.

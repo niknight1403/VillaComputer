@@ -48,9 +48,13 @@ class VillaRepository(private val db: VillaLocalDatabase) {
         }
     }
 
-    suspend fun login(settings: AppSettings, username: String, password: String): RepoResult<UserInfo> {
+    suspend fun login(settings: AppSettings, username: String, password: String, setupCode: String? = null): RepoResult<UserInfo> {
         return try {
-            val auth = ApiClient.authLogin(settings.baseUrl, username, password, settings.deviceId, settings.deviceName)
+            val auth = if (setupCode == null) {
+                ApiClient.authLogin(settings.baseUrl, username, password, settings.deviceId, settings.deviceName)
+            } else {
+                ApiClient.authFirstAdmin(settings.baseUrl, username, password, setupCode)
+            }
             if (auth.ok && !auth.token.isNullOrBlank() && auth.user != null) {
                 db.saveAuth(auth.token, auth.user)
                 RepoResult.Live(auth.user, message = "Angemeldet als ${auth.user.displayName}.")

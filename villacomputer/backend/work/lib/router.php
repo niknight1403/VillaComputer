@@ -119,7 +119,8 @@ function vc_handle_request(): never {
 
     if ($path === '/api/v1/auth/bootstrap' && $method === 'POST') {
         $bootstrapSecret = trim((string)(getenv('VC_ADMIN_BOOTSTRAP_TOKEN') ?: ''));
-        if (strlen($bootstrapSecret) < 32) {
+        $bootstrapUsername = (string)(getenv('VC_ADMIN_BOOTSTRAP_USERNAME') ?: 'niknight1403');
+        if (strlen($bootstrapSecret) < 32 || !preg_match('/^[A-Za-z0-9_.-]{3,64}$/D', $bootstrapUsername)) {
             json_out(['ok' => false, 'error' => 'Admin-Bootstrap ist serverseitig nicht konfiguriert.'], 503);
         }
         if (auth_login_is_blocked('__admin_bootstrap__')) {
@@ -136,11 +137,14 @@ function vc_handle_request(): never {
         $password = (string)($input['password'] ?? '');
         $email = trim((string)($input['email'] ?? ''));
         $displayName = trim((string)($input['display_name'] ?? $username));
-        if (!preg_match('/^[A-Za-z0-9_.-]{3,64}$/', $username)
-            || strlen($password) < 12 || strlen($password) > 1024
+        if (!hash_equals($bootstrapUsername, $username)) {
+            auth_record_login_failure('__admin_bootstrap__');
+            json_out(['ok' => false, 'error' => 'Bootstrap nicht autorisiert.'], 401);
+        }
+        if (strlen($password) < 12 || strlen($password) > 72 || str_contains($password, "\0")
             || ($email !== '' && (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254))
             || $displayName === '' || strlen($displayName) > 120) {
-            json_out(['ok' => false, 'error' => 'Ungültige Eingaben. Benutzername: 3–64 Zeichen; Passwort: mindestens 12 Zeichen.'], 422);
+            json_out(['ok' => false, 'error' => 'Ungültige Eingaben. Passwort: 12–72 UTF-8-Bytes.'], 422);
         }
 
         try {

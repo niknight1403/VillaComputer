@@ -118,6 +118,45 @@ object ApiClient {
         return json.decodeFromString(raw)
     }
 
+    suspend fun authFirstAdmin(
+        baseUrl: String,
+        username: String,
+        password: String,
+        setupCode: String,
+    ): AuthResponse = withContext(Dispatchers.IO) {
+        val url = buildRouteUrl(baseUrl, "/api/v1/auth/bootstrap")
+        require(url.startsWith("https://", ignoreCase = true)) { "Die Ersteinrichtung benötigt HTTPS." }
+        require(setupCode.matches(Regex("[0-9a-fA-F]{64}"))) { "Ungültiger Einrichtungscode." }
+        val secretBytes = password.toByteArray(Charsets.UTF_8)
+        val validPassword = secretBytes.size in 12..72 && password.indexOf(0.toChar()) < 0
+        secretBytes.fill(0)
+        require(validPassword) { "Das Passwort muss 12–72 UTF-8-Bytes lang sein." }
+        val payload = buildJsonObject {
+            put("username", username)
+            put("password", password)
+        }.toString()
+        val request = Request.Builder().url(url)
+            .header("X-VC-Bootstrap-Token", setupCode)
+            .post(payload.toRequestBody(JSON_MEDIA)).build()
+        http.newBuilder().retryOnConnectionFailure(false).build().newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                val message = when (response.code) {
+                    409 -> "Ersteinrichtung abgeschlossen. Melde dich ohne Einrichtungscode an."
+                    401 -> "Benutzername oder Einrichtungscode ist nicht autorisiert."
+                    422 -> "Die Eingaben für die Ersteinrichtung sind ungültig."
+                    else -> "Ersteinrichtung nicht bestätigt (HTTP ${response.code})."
+                }
+                throw IOException(message)
+            }
+            val auth = json.decodeFromString<AuthResponse>(response.body?.string().orEmpty())
+            val user = auth.user
+            check(auth.ok && user != null && user.role == "admin" && user.username == username) {
+                "Die Administratoranmeldung wurde nicht bestätigt."
+            }
+            auth
+        }
+    }
+
     suspend fun authLogout(baseUrl: String, token: String): MutationResponse {
         val raw = postJson(baseUrl, "/api/v1/auth/logout", "{}", token)
         return json.decodeFromString(raw)
