@@ -178,6 +178,36 @@ final class JobStore {
         return !$row || $row['new_limit'] === null ? null : (int)$row['new_limit'];
     }
 
+    /** Existing compute intake controls must also govern generic leases. */
+    private function computeTableExists(string $table): bool {
+        $q = $this->pdo->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?");
+        $q->execute([$table]);
+        return (bool)$q->fetchColumn();
+    }
+
+    private function workerPaused(string $worker): bool {
+        if (!$this->computeTableExists('vc_intake')) return false;
+        $q = $this->pdo->prepare('SELECT paused FROM vc_intake WHERE worker=?');
+        $q->execute([$worker]);
+        return (int)$q->fetchColumn() === 1;
+    }
+
+    /** Only fresh, reported host pressure may defer file-analysis admission. */
+    private function workerUnderPressure(string $worker, int $now): bool {
+        if (getenv('VC_RESOURCE_AWARE_DISPATCH') !== '1' ||
+            !$this->computeTableExists('vc_workers') || !$this->computeTableExists('vc_worker_metrics')) {
+            return false;
+        }
+        $q = $this->pdo->prepare('SELECT last_seen, cpu_pct, memory_mb, available_mb
+            FROM vc_workers LEFT JOIN vc_worker_metrics USING(worker) WHERE worker=?');
+        $q->execute([$worker]);
+        $row = $q->fetch();
+        if (!$row || (int)$row['last_seen'] < $now - 60 || (int)$row['last_seen'] > $now) return false;
+        return ($row['cpu_pct'] !== null && (int)$row['cpu_pct'] >= 90) ||
+            ($row['available_mb'] !== null && (int)$row['memory_mb'] > 0 &&
+             10 * (int)$row['available_mb'] <= (int)$row['memory_mb']);
+    }
+
     private function fileAnalysisAtCapacity(): bool {
         $limit = $this->fileAnalysisLimit();
         if ($limit === null) return false;
@@ -413,7 +443,11 @@ final class JobStore {
             }
 
             $from = (string)$job['state'];
-            if ($type === JOB_EVENT_LEASE && $job['kind'] === 'file_analysis' && $this->fileAnalysisAtCapacity()) {
+            if ($type === JOB_EVENT_LEASE && $this->workerPaused($workerId)) {
+                throw new JobTransitionException('Worker-Auftragsannahme pausiert.');
+            }
+            if ($type === JOB_EVENT_LEASE && $job['kind'] === 'file_analysis' &&
+                ($this->fileAnalysisAtCapacity() || $this->workerUnderPressure($workerId, $now))) {
                 throw new JobTransitionException('Dateianalyse: freigegebenes Parallelitätslimit erreicht.');
             }
             $credit = self::isCreditJob($job);
@@ -558,7 +592,11 @@ final class JobStore {
 
         $this->pdo->exec('BEGIN IMMEDIATE');
         try {
-            if ($this->fileAnalysisAtCapacity()) {
+            if ($this->workerPaused($workerId)) {
+                $this->pdo->exec('COMMIT');
+                return null;
+            }
+            if ($this->fileAnalysisAtCapacity() || $this->workerUnderPressure($workerId, $now)) {
                 $wanted = array_values(array_filter($wanted, static fn(string $kind): bool => $kind !== 'file_analysis'));
             }
             if ($wanted === []) {

@@ -369,6 +369,51 @@ check(($store->claimNext('w-route-2',['file_analysis'],$now,120)['id'] ?? '') ==
     json_encode(['action'=>'rollback','expected_revision'=>$rev]));
 check($s === 409, 'replayed rollback refused', $failures, $passes);
 
+// --- Existing intake switch and optional pressure-based admission ---
+$pdo->prepare("INSERT INTO vc_workers(worker,last_seen,cpu_count,memory_mb) VALUES ('performance-node',?,4,1000)")->execute([$now]);
+$pdo->exec("INSERT INTO vc_worker_metrics(worker,cpu_pct,available_mb) VALUES ('performance-node',95,50)");
+$pdo->exec("INSERT INTO vc_intake(worker,paused) VALUES ('performance-node',1)");
+$store->create('perf-file',1,$now,$operatorId,'file_analysis',[]);
+$store->create('perf-audit',1,$now,$operatorId,'optimization_audit',[]);
+check($store->claimNext('performance-node',['file_analysis','optimization_audit'],$now) === null,
+    'paused worker cannot claim generic jobs', $failures, $passes);
+try {
+    $store->applyWorkerEvent('perf-bypass','perf-file',JOB_EVENT_LEASE,'performance-node',$now);
+    check(false,'paused direct lease blocked',$failures,$passes);
+} catch (JobTransitionException $error) {
+    check(true,'paused direct lease blocked',$failures,$passes);
+}
+$pdo->exec("UPDATE vc_intake SET paused=0 WHERE worker='performance-node'");
+putenv('VC_RESOURCE_AWARE_DISPATCH=1');
+check($store->claimNext('performance-node',['file_analysis'],$now) === null,
+    'fresh high pressure defers file-analysis lease', $failures, $passes);
+try {
+    $store->applyWorkerEvent('perf-pressure-bypass','perf-file',JOB_EVENT_LEASE,'performance-node',$now);
+    check(false,'pressure admission cannot be bypassed',$failures,$passes);
+} catch (JobTransitionException $error) {
+    check(true,'pressure admission cannot be bypassed',$failures,$passes);
+}
+check(($store->claimNext('performance-node',['file_analysis','optimization_audit'],$now)['id'] ?? '') === 'perf-audit',
+    'pressure does not prevent an audit', $failures, $passes);
+$store->applyWorkerEvent('perf-start','perf-audit',JOB_EVENT_STARTED,'performance-node',$now);
+$store->applyWorkerEvent('perf-finish','perf-audit',JOB_EVENT_FINISHED,'performance-node',$now,['ok'=>true,'result'=>['test'=>true]]);
+$pdo->prepare("UPDATE vc_workers SET last_seen=? WHERE worker='performance-node'")->execute([$now-61]);
+check(($store->claimNext('performance-node',['file_analysis'],$now)['id'] ?? '') === 'perf-file',
+    'stale pressure does not block dispatch indefinitely', $failures, $passes);
+putenv('VC_RESOURCE_AWARE_DISPATCH');
+$performancePath='/api/v1/jobs/worker-performance';
+[$s,$b]=call_api($apiFile,$tmpDir,'GET',$performancePath,$operatorToken,'');
+check($s===403,'performance report admin only',$failures,$passes);
+[$s,$b]=call_api($apiFile,$tmpDir,'GET',$performancePath,$token,'');
+$nodes=array_column(json_decode($b,true)['performance']['workers'] ?? [],null,'worker');
+$node=$nodes['performance-node'] ?? [];
+check($s===200 && ($node['events_24h']['leases'] ?? 0)===2 &&
+    ($node['events_24h']['succeeded'] ?? 0)===1 &&
+    ($node['active_generic_leases'] ?? 0)===1,
+    'performance report counts actual store events',$failures,$passes);
+check(array_key_exists('cpu_pct',$node) && $node['cpu_pct']===null &&
+    ($node['reported_pressure'] ?? '')==='unknown','stale data reported unknown',$failures,$passes);
+
 echo "\n$passes passed, $failures failed\n";
 
 // clean up the temporary database
