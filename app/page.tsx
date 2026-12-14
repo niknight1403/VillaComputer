@@ -1,4 +1,5 @@
 import styles from './dashboard.module.css'
+import { InstallApp } from '@/components/install-app'
 
 const controls = [
   { name: 'Compute-Worker', value: '0 verifiziert', status: 'Blockiert' },
@@ -72,6 +73,7 @@ export default function Page() {
             ))}
           </div>
         </section>
+        <InstallApp />
         <footer className={styles.footer}><p className={styles.muted}>Quelle: VillaComputer-Backup.zip · 14.12.2026. Deployment, externe Zugangsdaten und Live-Worker wurden nicht geprüft.</p></footer>
       </main>
       <nav className={styles.nav} aria-label="Dashboard-Navigation">
