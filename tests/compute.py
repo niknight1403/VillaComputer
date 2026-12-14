@@ -34,7 +34,10 @@ def run(directory):
         if path == 'auth/bootstrap':
             headers['X-VC-Bootstrap-Token'] = bootstrap
         try:
-            conn.request('GET' if body is None else 'POST', '/api/v1/' + path,
+            route = '/api/v1/' + path
+            if path in ('compute/jobs', 'compute/status', 'auth/login'):
+                route = '/api.php?route=' + route.replace('/', '%2F')
+            conn.request('GET' if body is None else 'POST', route,
                          None if body is None else json.dumps(body), headers)
             response = conn.getresponse()
             assert response.status == expected, (path, response.status, expected)

@@ -6,15 +6,55 @@
   "status": "BLOCKED",
   "releaseAllowed": false,
   "gates": [
-    {"id":"security-audit","status":"BLOCKED","reason":"Demo auth, raw token persistence, missing RBAC/isolation and unverified production file protections require remediation."},
-    {"id":"backend-runtime-tests","status":"BLOCKED","reason":"PHP runtime is not installed in the workspace and no backend tests are included."},
-    {"id":"android-tests","status":"BLOCKED","reason":"Gradle test task could not start because this workspace has no Java runtime/JAVA_HOME."},
-    {"id":"database-backup-restore","status":"NOT_RUN","reason":"No migration planned or exercised; live DB content was intentionally not retained in the working tree."},
-    {"id":"live-worker-acceptance","status":"BLOCKED","reason":"No authorized worker connected; zero real heartbeat evidence."},
-    {"id":"live-llm-inference","status":"BLOCKED","reason":"No provider configured; no live inference attempted."},
-    {"id":"production-hosting-verification","status":"BLOCKED","reason":"Effective Nginx/host configuration and deployment access unavailable."},
-    {"id":"signed-release-artifact","status":"NOT_RUN","reason":"Archive contained an unsigned APK only; no signing credentials supplied or requested."},
-    {"id":"web-audit-typecheck","status":"VERIFIED","reason":"pnpm exec tsc --noEmit passed."},
-    {"id":"web-audit-preview","status":"VERIFIED","reason":"Responsive preview inspected at 360x477 and 1280x800."}
+    {
+      "id": "security-audit",
+      "status": "BLOCKED",
+      "reason": "Verify legacy account cleanup, shared worker key rotation, role isolation and production file protections."
+    },
+    {
+      "id": "backend-runtime-tests",
+      "status": "VERIFIED",
+      "reason": "Local PHP/SQLite diagnostics integration passed twice. Production deployment remains unverified."
+    },
+    {
+      "id": "android-tests",
+      "status": "BLOCKED",
+      "reason": "Consult GitHub Actions for the current build. Device acceptance remains pending."
+    },
+    {
+      "id": "database-backup-restore",
+      "status": "NOT_RUN",
+      "reason": "No migration planned or exercised; live DB content was intentionally not retained in the working tree."
+    },
+    {
+      "id": "live-worker-acceptance",
+      "status": "BLOCKED",
+      "reason": "No authorized worker connected; zero real heartbeat evidence."
+    },
+    {
+      "id": "live-llm-inference",
+      "status": "BLOCKED",
+      "reason": "No provider configured; no live inference attempted."
+    },
+    {
+      "id": "production-hosting-verification",
+      "status": "BLOCKED",
+      "reason": "Effective Nginx/host configuration and deployment access unavailable."
+    },
+    {
+      "id": "signed-release-artifact",
+      "status": "NOT_RUN",
+      "reason": "Archive contained an unsigned APK only; no signing credentials supplied or requested."
+    },
+    {
+      "id": "web-audit-typecheck",
+      "status": "VERIFIED",
+      "reason": "pnpm exec tsc --noEmit passed."
+    },
+    {
+      "id": "web-audit-preview",
+      "status": "VERIFIED",
+      "reason": "Responsive preview inspected at 360x477 and 1280x800."
+    }
   ]
 }
