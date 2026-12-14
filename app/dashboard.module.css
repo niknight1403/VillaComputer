@@ -47,3 +47,11 @@
 @media (min-width: 720px) { .content { padding: 32px 32px 100px; } .hero { grid-template-columns: minmax(0,1fr) 240px; align-items: center; padding: 32px; } .cards { grid-template-columns: repeat(4,minmax(0,1fr)); } .findings { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 @media (prefers-reduced-motion: no-preference) { .ring:first-child { animation: orbit 8s ease-in-out infinite alternate; } @keyframes orbit { to { transform: rotate(12deg) scaleY(.72); } } }
 @media (max-height: 480px) and (orientation: landscape) { .nav { position: static; } .content { padding-bottom: 24px; } }
+
+.installPanel { margin-top: 24px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.installButton { min-height: 48px; margin-bottom: 8px; padding: 10px 16px; border: 1px solid #6faac6; border-radius: 12px; background: #193751; color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
+.installHelp summary { display: list-item; min-height: 44px; padding-block: 10px; cursor: pointer; font-weight: 650; }
+.installHelp p, .installPanel > p { font-size: 13px; color: var(--muted); }
+.installHelp p + p { margin-top: 8px; }
+.installButton:focus-visible, .installHelp summary:focus-visible { outline: 2px solid #a6e7ff; outline-offset: 3px; }
+.content { padding-top: max(20px, env(safe-area-inset-top, 0px)); }
