@@ -177,6 +177,11 @@
       "id": "reversible-dispatch-optimization",
       "status": "IMPLEMENTED",
       "evidence": "Admin explicit apply/rollback of global file_analysis admission limit tied to fresh approved report and compare-and-set revision, durable SQLite history. Existing and unrelated jobs unaffected. Regression tests added; CI pending. No measured improvement asserted."
+    },
+    {
+      "id": "worker-performance-admission",
+      "status": "IMPLEMENTED",
+      "evidence": "Admin-only registered-worker event counts, heartbeat freshness, generic intake pause enforcement, optional pressure-based file-analysis admission. Regression tests added; CI pending. No agent orchestration or speedup claim."
     }
   ]
 }
