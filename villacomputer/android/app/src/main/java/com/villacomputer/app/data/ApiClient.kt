@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -96,9 +97,30 @@ object ApiClient {
         return "HTTP $code: ${safeMessage ?: "Anfrage abgelehnt."}"
     }
 
-    suspend fun checkHealth(baseUrl: String): HealthResponse {
-        val raw = get(baseUrl, "/api/v1/health")
-        return json.decodeFromString(raw)
+    internal fun healthRequest(baseUrl: String): Request {
+        val candidate = baseUrl.ifBlank { BuildConfig.API_BASE_URL }.trim()
+        val origin = candidate.toHttpUrlOrNull()
+        require(origin != null && origin.isHttps && origin.username.isEmpty() &&
+            origin.password.isEmpty() && '@' !in candidate && origin.encodedPath == "/" &&
+            origin.query == null && origin.fragment == null) {
+            "Für den Verbindungstest ist eine HTTPS-Serveradresse ohne Pfad oder Zugangsdaten nötig."
+        }
+        return Request.Builder().url(buildRouteUrl(origin.toString(), "/api/v1/health"))
+            .header("Accept", "application/json").get().build()
+    }
+
+    suspend fun checkHealth(baseUrl: String): HealthResponse = withContext(Dispatchers.IO) {
+        http.newCall(healthRequest(baseUrl)).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("Verbindungstest: HTTP ${response.code}.")
+            val body = response.body ?: throw IOException("Der Server hat keine Daten geliefert.")
+            val type = body.contentType()
+            if (type == null || type.type != "application" || type.subtype != "json") {
+                throw IOException("Der Server hat keine JSON-Antwort geliefert.")
+            }
+            val source = body.source()
+            if (source.request(65537L)) throw IOException("Die Serverantwort ist größer als 64 KiB.")
+            json.decodeFromString<HealthResponse>(source.readUtf8())
+        }
     }
 
     suspend fun authLogin(
