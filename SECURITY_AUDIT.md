@@ -17,10 +17,20 @@ The uploaded ZIP includes a site SQLite database and generated APKs. The extract
 The demo endpoint now returns HTTP 410 and its Android automatic-login/fallback code and UI button are removed. New session tokens are stored server-side as SHA-256 digests (one-hour expiry) and Android stores session tokens encrypted with an AES-GCM key in Android Keystore. New backend state is empty until real integrations exist; unsupported mutation endpoints return HTTP 503, new schema initialization no longer seeds fictitious accounts/telemetry, and old fake cached snapshots are ignored. Registration is deliberately disabled pending a secure one-time bootstrap. A basic per-IP/account login throttle is present. The temporary download endpoints were removed from both code copies; supplied Nginx templates now deny database, WAL/SHM, archive, key, and APK paths.
 
 ## Remaining high risks
-Legacy raw tokens in an existing production database are not removed by this source change and need a verified backup-and-rotation procedure. There is no admin bootstrap, refresh-token rotation, account/resource isolation, complete role policy, or live hosting configuration verification. New users cannot register until bootstrap is safely implemented. Nginx rules are only a template, not proof of the deployed edge configuration.
+Legacy raw tokens in an existing production database are not removed by this source change and need a verified backup-and-rotation procedure. There is no refresh-token rotation, no device revocation endpoint, no account/resource isolation beyond job ownership, and no live hosting configuration verification. Nginx rules are only a template, not proof of the deployed edge configuration. The shared worker key (`VC_WORKER_KEY`) still authorizes unreserved worker IDs and must be removed after migration to per-device keys.
 
 ## Verification status
-Static source review only. PHP runtime and effective deployment config are unavailable in this environment; no production requests, credential revocations, live inference, or worker operations were performed. Android Gradle tests could not start because Java/JAVA_HOME is unavailable. The web TypeScript check and responsive preview verification passed. Release remains BLOCKED.
+Re-verified on 2026-12-14 with a real toolchain (PHP 8.4.28 with pdo_sqlite, Python 3.11,
+OpenJDK 21, Android SDK 35, Gradle 8.11.1, pnpm 9.15.9, Playwright Chromium). See
+`PROJECT_STATE.md` for the command-by-command table. In short: backend unit suite
+`ALL GREEN` (82 assertions), `tests/compute.py` exit 0 in both shared-key and
+per-device-key modes, 9 worker unit tests OK, Android `testDebugUnitTest` 11 tests
+0 failures, `assembleDebug` produced an 18.8 MB APK, web `tsc`/`build` and the
+five-viewport mobile smoke test pass.
+
+Still not verified: the deployed host, its effective Nginx/PHP-FPM rules, TLS
+termination, and anything that would require the production database or credentials.
+Release remains BLOCKED for those reasons, not for missing local evidence.
 
 ## Worker enrollment update
 
@@ -31,3 +41,22 @@ Diagnostics may run twice. No remote process termination is implied.
 The optional shared key still authorizes unreserved IDs. Remove it after migration.
 Worker credentials are bearer secrets. Protect the server and worker accounts
 and use TLS. Production configuration and device behavior remain unverified.
+
+## Correction — admin bootstrap is implemented
+
+An earlier revision of this document stated that "there is no admin bootstrap". That
+was true of the archive, not of the current tree. `lib/router.php` now implements
+`POST /api/v1/auth/bootstrap`, which:
+
+- returns `503` unless `VC_ADMIN_BOOTSTRAP_TOKEN` is set server-side to at least 32 characters;
+- requires the `X-VC-Bootstrap-Token` header compared with `hash_equals()`;
+- is throttled through the same per-identity login-attempt table as normal login;
+- validates username, password length, e-mail and display name;
+- runs inside `BEGIN IMMEDIATE` and refuses with `409` once any user exists, so it can
+  only ever create the first account, and that account is `admin`;
+- issues a SHA-256-digested session token with a one-hour expiry.
+
+`tests/compute.py` exercises the success path, the `409` replay, and the unauthenticated
+`401`. Public registration stays disabled (`503`) by design: accounts are created by the
+one-time bootstrap, and additional users need an authenticated admin path that does not
+exist yet. That gap is deliberate and still open.

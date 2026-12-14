@@ -1,36 +1,84 @@
-# Compute diagnostics update
-
-See README.md for the tested PHP/SQLite/Python diagnostics path and deployment requirements. The following archive audit predates this implementation.
-
 # VillaComputer — verified project state
 
-**Input:** `VillaComputer-Backup.zip`, inspected 2026-12-14. **Release:** the archive reports Android version `1.0` / versionCode `1`; no 2.0 release is supportable yet. **Gate:** BLOCKED.
+**Main commit audited:** `9387388997bf751a001108b27af2004cd813c7de`
+**Audit run:** 2026-12-14, local Linux (Debian trixie, root, no production access)
+**Product version:** `1.0` / versionCode `1` — **a 2.0.0 version bump is not justified by the current state and was not made.**
+**Release gate:** `BLOCKED` (see `RELEASE_GATE.json`)
 
-## Observed architecture
-- Android: Kotlin, Jetpack Compose, package `com.villacomputer.app`, min SDK 26, compile/target SDK 35, Java 17. Uses OkHttp, kotlinx.serialization, local SQLite, coroutines and Robolectric tests.
-- Backend: PHP 8.2 + PDO SQLite/WAL, `backend/work` and `backend/site`. Their PHP/HTML source matches; `backend/site/data/app.db` is an environment-specific live database and is intentionally excluded from this working copy.
-- API URL in Android build config: `https://villacomputer-api.tooyn.io`.
-- Local state and offline mutation queue are in SQLite. The archive baseline stored bearer tokens as plain values; this revision encrypts newly saved tokens with Android Keystore AES-GCM and invalidates legacy plaintext tokens when read.
-- Backup includes debug and unsigned release APKs; these are build outputs, not source-of-truth release evidence, and are excluded from the working copy.
+Everything below is either a command whose exit status was observed in this run, or
+explicitly marked as not verified. Nothing is inferred from CI history alone.
 
-## Verified gaps
-- Backend schema initialization creates realistic demo records and a demo administrator; backend mutation routes synthesize telemetry, job progress, runner credentials, tunnel checks, checkpoint handoffs, and LLM routing results.
-- Android first-run refresh and 401 recovery call `/api/v1/auth/demo`; offline seed snapshots contain hardware and job claims presented as live.
-- Public registration, bearer-token storage/rotation, RBAC/resource isolation, and rate limiting are incomplete.
-- No authenticated worker protocol, actual scheduler/runtime, LLM provider configuration, Ollama integration, training/evaluation runtime, durable event bus, artifact store, or live observability integration was found in the inspected project.
-- Supplied Nginx file is a static-site template and does not prove the effective production PHP/hosting rules. Deployment and direct-file protection remain unverified.
-- The archive tests covered Android activity/cache/URL/settings and asserted demo seed records; the demo assertion is replaced by an empty-baseline test here. No backend test suite or live deployment acceptance evidence is included.
+## Verified in this run (2026-12-14)
 
-## Verification
-- Web TypeScript: `pnpm exec tsc --noEmit` passed.
-- Audit JSON documents parsed successfully; source parity check passed for `backend/work` and `backend/site` (excluding the site-specific data directory).
-- Responsive audit preview verified in-browser at 360×477 and 1280×800.
-- Android tests were blocked: no Java executable or `JAVA_HOME` in this workspace. PHP syntax/live checks were blocked: PHP runtime is unavailable.
+Toolchain actually used: PHP 8.4.28 (`pdo_sqlite`, `sqlite3`), Python 3.11.18,
+Node 24.22.1, pnpm 9.15.9, OpenJDK 21.0.13, Gradle 8.11.1, Android SDK
+platform 35 + build-tools 35.0.0, Playwright Chromium 141.
 
-## Work performed in this revision
-- Removed the demo login endpoint/automatic Android fallback; new server-issued sessions use SHA-256 token digests and a one-hour expiry, while local Android session tokens are AES-GCM encrypted with an Android Keystore key.
-- Disabled public registration until a one-time bootstrap is provided, added a basic per-IP/account login throttle, replaced simulated API state/actions with empty `NOT_CONFIGURED` state and 503 responses, and removed demo seed data from new installs.
-- Ignored the old fake offline snapshot, removed the temporary download endpoint from both source copies, added deny rules for database/backup files to the supplied Nginx template, and kept `backend/work`/`backend/site` source synchronized.
-- Removed the extracted live-database copy. Generated APKs remain in ignored build-output paths and are excluded from source control; the original upload remains unmodified.
+| Check | Command | Result |
+| --- | --- | --- |
+| Backend integration (shared key + per-device keys) | `python3 tests/compute.py` | exit 0, both modes |
+| Backend unit/syntax suite | `bash villacomputer/backend/work/tests/run_all.sh` | `ALL GREEN` — syntax ok, 12 + 26 + 44 assertions, 0 failed |
+| Python worker unit tests | `python3 -B -m unittest discover -s worker` | 9 tests, `OK` |
+| Backend source parity | `diff -qr --exclude=data --exclude=tests villacomputer/backend/{site,work}` | identical |
+| Web dependency install (CI path) | `pnpm install --frozen-lockfile` | ok |
+| Web type check | `pnpm exec tsc --noEmit` | ok |
+| Web production build | `pnpm build` | ok, 7 static routes |
+| Mobile web smoke, 5 viewports | `node tests/mobile-smoke.cjs` against `pnpm start` | PASS 320×640, 375×812, 430×932, 844×390, 1440×900 |
+| Android unit tests | `./gradlew testDebugUnitTest` | 11 tests (5 + 6), 0 failures, 0 errors |
+| Android debug APK | `./gradlew assembleDebug` | `app-debug.apk`, 18,861,552 bytes |
 
-Legacy raw server tokens in an existing deployment database are not deleted by this revision; they are no longer accepted by the new authentication code. A backed-up cleanup/rotation and the actual production Nginx verification remain mandatory. This revision is not a feature-complete 2.0 release.
+APK manifest facts read from the built artifact (`aapt2 dump badging`):
+`package com.villacomputer.app`, `versionCode 1`, `versionName 1.0`,
+`minSdk 26`, `targetSdk 35`, permissions `INTERNET` and `ACCESS_NETWORK_STATE` only.
+
+## Defects found and fixed in this run
+
+1. **Web production build was not reproducible outside pnpm.** A plain
+   `npm install && next build` failed with `Module not found:
+   '@github/mini-throttle'` from `@primer/react`. Cause: npm resolved
+   `@github/mini-throttle@2.2.0`, whose published tarball contains no `dist/`
+   directory although `main` points at `dist/umd/index.js`. CI never saw it
+   because `pnpm-lock.yaml` pins `2.1.1`. Fixed by declaring the dependency
+   explicitly at `2.1.1` in `package.json` and in the lockfile importer, so both
+   package managers resolve a working build. Verified with both `pnpm` and `npm`.
+2. **Fabricated job fields in the public API.** `vc_job_public()` returned
+   `job_type => 'Job'` and `priority => ''` because the `jobs` table has no such
+   columns. Android renders `Priorität ${job.priority}`, so the app displayed an
+   empty priority. The view now reports the real queue semantics
+   (`job_type => 'generic'`, `priority => 'FIFO'` — the store is ordered by
+   `updated_at` and has no priority support). `tests/compute.py` asserts this.
+
+## Observed architecture (unchanged by this run)
+
+- Android: Kotlin, Jetpack Compose, `com.villacomputer.app`, min SDK 26, target SDK 35,
+  Java 17 target, OkHttp, kotlinx.serialization, SQLite, coroutines, Android Keystore
+  AES-GCM token storage, Robolectric unit tests. API base `https://villacomputer-api.tooyn.io`.
+- Backend: PHP 8.2+ with PDO SQLite/WAL, two source copies `backend/work` and
+  `backend/site` that are kept byte-identical; `site/data` is environment-specific.
+- Compute worker: Python, one-time enrollment codes, per-device keys, key rotation and
+  revocation, heartbeat, expiring leases, single-job claim per worker, idempotent
+  result submission.
+- Web: Next.js 15.5.29 + React 19 + TypeScript, static audit dashboard, installable
+  web app manifest and generated icons.
+- CI: `.github/workflows/compute.yml` (PHP + worker + Android) and
+  `.github/workflows/mobile-ui.yml` (tsc + build + 5-viewport browser test).
+
+## Not verified — remains open
+
+- Effective production web server configuration, TLS, and whether `app.db`, WAL/SHM,
+  backups and keys are actually unreachable at the deployed edge.
+- Any deployment, migration or restore against the live database.
+- Signed release artifact and signing provenance. Only an unsigned debug APK exists.
+- Real LLM inference, any provider credential, and any Ollama instance. All remain
+  `NOT_CONFIGURED`; no such capability is simulated anywhere in the tree.
+- A worker running on a separate real machine over the network with TLS. All worker
+  evidence is loopback.
+- GitHub Actions runs for the commits produced in this run (the sandbox had no push
+  access to the repository).
+
+## Historical note
+
+The 2026-12-14 archive audit of `VillaComputer-Backup.zip` that preceded the PHP/Python
+diagnostics implementation is preserved in git history. Its statements that Java, PHP
+and the backend test suite were unavailable described that earlier workspace, not the
+current state; they have been superseded by the verified table above.

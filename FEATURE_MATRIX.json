@@ -1,106 +1,147 @@
 {
-  "schemaVersion": 1,
-  "source": "VillaComputer-Backup.zip inspected 2026-12-14",
+  "schemaVersion": 2,
+  "auditedCommit": "9387388997bf751a001108b27af2004cd813c7de",
+  "auditedAt": "2026-12-14",
+  "method": "Commands executed in a local Linux workspace with PHP 8.4.28, Python 3.11, Node 24, pnpm 9.15.9, OpenJDK 21, Android SDK 35 and Playwright Chromium. A status of VERIFIED means the behaviour was observed in this run. See PROJECT_STATE.md for the command table.",
+  "statusVocabulary": [
+    "IMPLEMENTED",
+    "VERIFIED",
+    "PARTIAL",
+    "BROKEN",
+    "NOT_CONFIGURED",
+    "NOT_IMPLEMENTED",
+    "BLOCKED"
+  ],
   "features": [
     {
       "id": "android-compose-app",
-      "status": "IMPLEMENTED",
-      "evidence": "android/app/src/main; package com.villacomputer.app"
+      "status": "VERIFIED",
+      "evidence": "assembleDebug succeeded; app-debug.apk 18861552 bytes, com.villacomputer.app versionName 1.0 versionCode 1, minSdk 26, targetSdk 35; only INTERNET and ACCESS_NETWORK_STATE permissions"
+    },
+    {
+      "id": "automated-android-tests",
+      "status": "VERIFIED",
+      "evidence": "gradlew testDebugUnitTest: 11 Robolectric tests (VillaComputerTest 5, WorkerStatusTest 6), 0 failures, 0 errors"
+    },
+    {
+      "id": "android-instrumented-tests",
+      "status": "NOT_IMPLEMENTED",
+      "evidence": "No androidTest source set and no emulator run exists; only JVM/Robolectric tests"
     },
     {
       "id": "offline-cache-and-queue",
       "status": "IMPLEMENTED",
-      "evidence": "VillaLocalDatabase.kt"
-    },
-    {
-      "id": "php-sqlite-api",
-      "status": "IMPLEMENTED",
-      "evidence": "backend/work/api.php and lib/*.php"
-    },
-    {
-      "id": "backend-source-parity",
-      "status": "VERIFIED",
-      "evidence": "work and site source trees are synchronized by reviewed file copies; only site/data is environment-specific"
-    },
-    {
-      "id": "real-worker-enrollment-and-heartbeat",
-      "status": "PARTIAL",
-      "evidence": "One-time enrollment, key rotation, revocation and heartbeat tested locally. Production pairing pending."
-    },
-    {
-      "id": "real-job-scheduler-and-process-control",
-      "status": "PARTIAL",
-      "evidence": "SQLite diagnostics queue with expiring leases. No arbitrary processes."
-    },
-    {
-      "id": "live-hardware-telemetry",
-      "status": "PARTIAL",
-      "evidence": "CPU count, RAM, Linux CPU utilization and available memory. No GPU."
-    },
-    {
-      "id": "real-llm-inference",
-      "status": "NOT_CONFIGURED",
-      "evidence": "Mutation routes now reject until a real provider runtime is configured"
-    },
-    {
-      "id": "ollama-studio",
-      "status": "NOT_CONFIGURED",
-      "evidence": "No Ollama client/config found in inspected sources"
-    },
-    {
-      "id": "training-and-evaluation",
-      "status": "NOT_CONFIGURED",
-      "evidence": "No training/evaluation runtime; old seed records are no longer exposed"
-    },
-    {
-      "id": "runner-platform-connectors",
-      "status": "NOT_CONFIGURED",
-      "evidence": "No verifiable provider connection or compliance-aware runtime"
-    },
-    {
-      "id": "authentication-login",
-      "status": "PARTIAL",
-      "evidence": "Demo route removed; new token hashes and per-IP/account throttling added; bootstrap, refresh, full legacy-token cleanup and RBAC remain incomplete"
-    },
-    {
-      "id": "rbac-and-user-isolation",
-      "status": "PARTIAL",
-      "evidence": "Admin-only diagnostics and owner-scoped results. Workers share a trust domain."
+      "evidence": "VillaLocalDatabase.kt schema and queue code present; no on-device run in this audit"
     },
     {
       "id": "android-keystore-token-storage",
       "status": "PARTIAL",
-      "evidence": "New session tokens use Android Keystore AES-GCM; old plaintext cache entries are invalidated at read; no Android instrumented Keystore test"
+      "evidence": "AES-GCM key in Android Keystore, legacy plaintext entries invalidated at read; no Keystore test exists because Robolectric cannot exercise a real Keystore"
     },
     {
-      "id": "secure-database-http-boundary",
-      "status": "BLOCKED",
-      "evidence": "Database/backup deny rules added to supplied Nginx template; effective production config remains unverified"
-    },
-    {
-      "id": "automated-android-tests",
-      "status": "PARTIAL",
-      "evidence": "Robolectric unit tests cover UI launch/cache/url/settings and seeded fixture assertions"
+      "id": "php-sqlite-api",
+      "status": "VERIFIED",
+      "evidence": "tests/compute.py exit 0 in shared-key and per-device-key modes; run_all.sh ALL GREEN with 82 assertions"
     },
     {
       "id": "backend-tests",
       "status": "VERIFIED",
-      "evidence": "tests/compute.py exercises local PHP, SQLite and Python worker."
+      "evidence": "bash villacomputer/backend/work/tests/run_all.sh -> ALL GREEN (php -l on every file, auth_test 12, job_routes_test 26, job_state_test 44)"
     },
     {
-      "id": "production-release",
+      "id": "backend-source-parity",
+      "status": "VERIFIED",
+      "evidence": "diff -qr --exclude=data --exclude=tests villacomputer/backend/site villacomputer/backend/work reports no differences"
+    },
+    {
+      "id": "worker-unit-tests",
+      "status": "VERIFIED",
+      "evidence": "python3 -m unittest discover -s worker: 9 tests, OK"
+    },
+    {
+      "id": "real-worker-enrollment-and-heartbeat",
+      "status": "PARTIAL",
+      "evidence": "Enrollment expiry, code reuse, identity binding, key rotation and revocation all proven over loopback HTTP. No worker has ever been verified on a separate host over TLS."
+    },
+    {
+      "id": "real-job-scheduler-and-process-control",
+      "status": "PARTIAL",
+      "evidence": "SQLite diagnostics queue with expiring leases, single active job per worker, intake pause/resume, idempotent result submission. Only the diagnostics job kind exists; no arbitrary process control."
+    },
+    {
+      "id": "live-hardware-telemetry",
+      "status": "PARTIAL",
+      "evidence": "cpu_count, memory_mb, Linux cpu_pct and available_mb are measured by worker/worker.py and asserted against os.cpu_count(). No GPU, VRAM, temperature or process list."
+    },
+    {
+      "id": "job-public-view-honesty",
+      "status": "VERIFIED",
+      "evidence": "vc_job_public no longer invents job_type/priority; reports generic/FIFO because the jobs table has no such columns. Asserted in tests/compute.py."
+    },
+    {
+      "id": "authentication-login",
+      "status": "PARTIAL",
+      "evidence": "SHA-256 token digests with 1h expiry, hash_equals bootstrap secret, one-time admin bootstrap (201/409/401 covered by tests), per-IP+account throttle. No refresh rotation, no device revocation endpoint, no password change flow."
+    },
+    {
+      "id": "rbac-and-user-isolation",
+      "status": "PARTIAL",
+      "evidence": "admin-only compute routes and owner-scoped job visibility. All workers share one trust domain; no per-resource ACL."
+    },
+    {
+      "id": "secure-database-http-boundary",
       "status": "BLOCKED",
-      "evidence": "Unsigned APK only; no green gates, signing provenance, live acceptance, or deployment verification"
+      "evidence": "Deny rules exist only in the supplied Nginx template. The deployed edge was not reachable from this workspace, so effectiveness is unproven."
+    },
+    {
+      "id": "web-production-build",
+      "status": "VERIFIED",
+      "evidence": "pnpm install --frozen-lockfile, tsc --noEmit and next build all succeed. A reproducible npm-path build failure caused by @github/mini-throttle@2.2.0 shipping no dist/ was fixed by pinning 2.1.1 in package.json and the lockfile."
+    },
+    {
+      "id": "mobile-web-app",
+      "status": "VERIFIED",
+      "evidence": "tests/mobile-smoke.cjs PASS at 320x640, 375x812, 430x932, 844x390 and 1440x900 against the production build: no horizontal overflow, standalone manifest, 192/512 PNG icons valid, 44px tap targets, no page errors"
+    },
+    {
+      "id": "real-llm-inference",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No provider credential or runtime anywhere in the tree; the API returns NOT_CONFIGURED rather than a simulated answer"
+    },
+    {
+      "id": "ollama-studio",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No Ollama client, instance URL or model management code exists"
+    },
+    {
+      "id": "training-and-evaluation",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No training or evaluation runtime"
+    },
+    {
+      "id": "runner-platform-connectors",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No provider connection and no compliance-aware runtime"
     },
     {
       "id": "free-route-provider-integration",
       "status": "NOT_CONFIGURED",
-      "evidence": "Provider rows are hardcoded seed records; no integration secrets/runtime"
+      "evidence": "No provider discovery, health probing or fallback implementation"
     },
     {
       "id": "zero-cost-budget-guardian",
       "status": "NOT_IMPLEMENTED",
-      "evidence": "No verified current quotas, live billing checks, or resource enforcement"
+      "evidence": "No quota tracking, billing check or resource enforcement"
+    },
+    {
+      "id": "dot-development-center",
+      "status": "NOT_IMPLEMENTED",
+      "evidence": "No agent chat, workspace, terminal, file explorer or project memory exists in the app or backend"
+    },
+    {
+      "id": "production-release",
+      "status": "BLOCKED",
+      "evidence": "Unsigned debug APK only; no signing key, no live deployment acceptance, no verified edge configuration, no provider credentials. Version stays 1.0/versionCode 1 because a 2.0.0 bump is not supported by the evidence."
     }
   ]
 }

@@ -12,8 +12,11 @@ function vc_job_public(array $job): array {
         'id' => (string)$job['id'],
         'state' => (string)$job['state'],
         'title' => (string)$job['id'],
-        'job_type' => 'Job',
-        'priority' => '',
+        // The job store has no type or priority column: it is a single generic
+        // queue ordered by updated_at. Report that fact instead of inventing a
+        // label, so clients never display a fabricated priority.
+        'job_type' => 'generic',
+        'priority' => 'FIFO',
         'status' => match ($job['state']) {
             JOB_QUEUED => 'WARTEND', JOB_LEASED => 'ZUGEWIESEN',
             JOB_RUNNING => 'LÄUFT', JOB_FAILED => 'FEHLER',

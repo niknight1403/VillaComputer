@@ -20,3 +20,4 @@ node_modules/
 **/build/
 /villacomputer/backend/site/data/
 /villacomputer/backend/work/data/
+*.tsbuildinfo
