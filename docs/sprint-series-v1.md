@@ -93,8 +93,8 @@ beide Main-Jobs und der Debug-APK-Build grün.
 
 Ein kurzer Feldtitel lässt mehr Platz bei großer Schrift. Ein eigener
 Hinweis erklärt das benötigte Adressformat. Die Android-Tastatur ist auf
-URLs eingestellt und korrigiert Hostnamen nicht automatisch. „Fertig“
-beendet nur die Eingabe: Speichern und Verbindungstest erfolgen weiterhin
+URLs eingestellt und korrigiert Hostnamen nicht automatisch. „Weiter“
+wechselt lediglich zum Gerätenamen: Speichern und Verbindungstest erfolgen weiterhin
 erst nach Betätigung der gesonderten Schaltfläche.
 
 ## Nächster Kandidat

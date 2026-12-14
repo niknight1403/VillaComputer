@@ -1,6 +1,10 @@
 package com.villacomputer.app
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotFocused
@@ -24,10 +28,15 @@ import org.robolectric.annotation.Config
 class BackendHealthAddressTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun doneEndsEditingWithoutLosingTheDraft() {
+    @Test fun nextMovesToDeviceNameWithoutLosingTheDraft() {
         val draft = mutableStateOf("https://old.example.test")
         compose.setContent {
-            MaterialTheme { BackendAddressField(draft.value) { draft.value = it } }
+            MaterialTheme {
+                Column {
+                    BackendAddressField(draft.value) { draft.value = it }
+                    OutlinedTextField("PC-01", {}, modifier = Modifier.testTag("device-name"))
+                }
+            }
         }
         compose.onNodeWithText("HTTPS-Adresse ohne Pfad oder Zugangsdaten eingeben.").assertIsDisplayed()
         val field = compose.onNodeWithTag("backend-address")
@@ -37,6 +46,7 @@ class BackendHealthAddressTest {
         compose.runOnIdle { assertEquals("https://new.example.test", draft.value) }
         field.performImeAction()
         field.assertIsNotFocused()
+        compose.onNodeWithTag("device-name").assertIsFocused()
         compose.runOnIdle { assertEquals("https://new.example.test", draft.value) }
     }
 }

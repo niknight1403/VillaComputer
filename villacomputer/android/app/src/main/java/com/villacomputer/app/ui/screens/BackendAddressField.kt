@@ -7,6 +7,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
@@ -24,9 +25,9 @@ internal fun BackendAddressField(value: String, onChange: (String) -> Unit) {
         keyboardOptions = KeyboardOptions(
             autoCorrectEnabled = false,
             keyboardType = KeyboardType.Uri,
-            imeAction = ImeAction.Done,
+            imeAction = ImeAction.Next,
         ),
-        keyboardActions = KeyboardActions(onDone = { focus.clearFocus(force = true) }),
+        keyboardActions = KeyboardActions(onNext = { focus.moveFocus(FocusDirection.Next) }),
         modifier = Modifier.fillMaxWidth().testTag("backend-address"),
     )
 }
