@@ -73,8 +73,9 @@ APK manifest facts read from the built artifact (`aapt2 dump badging`):
   `NOT_CONFIGURED`; no such capability is simulated anywhere in the tree.
 - A worker running on a separate real machine over the network with TLS. All worker
   evidence is loopback.
-- GitHub Actions runs for the commits produced in this run (the sandbox had no push
-  access to the repository).
+- ~~GitHub Actions runs for the commits produced in this run~~ — now verified: the merged
+  commit `38a84bd` passed `VillaComputer checks` (run 49205682039) and
+  `Mobile UI verification` (run 49205682051) on `main`.
 
 ## Historical note
 

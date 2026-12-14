@@ -81,8 +81,8 @@
     },
     {
       "id": "ci-verification-of-this-change",
-      "status": "NOT_RUN",
-      "reason": "The audit workspace had no push access to the repository, so GitHub Actions has not run against these commits yet. The same commands were executed locally with the same toolchain majors."
+      "status": "VERIFIED",
+      "reason": "GitHub Actions ran green on the merged commit 38a84bd: VillaComputer checks run 49205682039 (PHP suite, worker tests, tests/compute.py, Android testDebugUnitTest + assembleDebug) and Mobile UI verification run 49205682051 (tsc, next build, five-viewport browser test)."
     }
   ]
 }
