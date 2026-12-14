@@ -94,7 +94,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   android-emulator:
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dot/vc-sprint-016-') || startsWith(github.ref, 'refs/heads/dot/vc-sprint-017-')
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/dot/vc-sprint-016-') || startsWith(github.ref, 'refs/heads/dot/vc-sprint-017-') || startsWith(github.ref, 'refs/heads/dot/vc-sprint-018-')
     needs: android
     runs-on: ubuntu-24.04
     timeout-minutes: 18

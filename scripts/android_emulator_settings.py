@@ -75,6 +75,13 @@ def open_settings(out, name):
     wait_until(out, name, "resource-id", "villa-settings")
 
 
+def screenshot(out, name):
+    png = adb("exec-out", "screencap", "-p", binary=True)
+    if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise RuntimeError(f"Missing screenshot {name}")
+    (out / f"{name}.png").write_bytes(png)
+
+
 def main(out):
     open_settings(out, "settings")
     field = find_scrolling(out, "address-before", "resource-id", "backend-address")
@@ -96,17 +103,20 @@ def main(out):
         x, h = str((x1+x2)//2), y2-y1
         adb("shell", "input", "swipe", x, str(y1+h//3), x, str(y1+h//2), "350")
     wait_until(out, "address-rejected", "text", ERROR)
-    for name in ("address-rejected",):
-        png = adb("exec-out", "screencap", "-p", binary=True)
-        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise RuntimeError("Missing rejection screenshot")
-        (out / f"{name}.png").write_bytes(png)
+    screenshot(out, "address-rejected")
     adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-W", "-n", f"{PKG}/com.villacomputer.app.MainActivity")
     open_settings(out, "settings-after-restart")
     restored = find_scrolling(out, "address-after-restart", "resource-id", "backend-address")
     if restored.get("text") != original:
         raise RuntimeError("Rejected address replaced saved configuration")
+    sync = find_scrolling(out, "guest-sync-ready", "resource-id", "connection-sync")
+    tap(sync)
+    wait_until(out, "guest-sync-rejected", "text", "Sync fehlgeschlagen: Anmeldung erforderlich.")
+    screenshot(out, "guest-sync-rejected")
+    find_scrolling(out, "guest-sync-queue", "text", "Offene Sync-Warteschlange")
+    required(snapshot(out, "guest-sync-queue"), "text", "0 Aktion(en)")
+    print("Offline guest sync: login required and queue still empty.")
     print("Offline settings: HTTP rejected inline; original address unchanged after restart.")
 
 
