@@ -320,6 +320,55 @@ check($s === 200 && (json_decode($b,true)['review']['proposals'][0] ?? []) === $
     $store->get('opt-review')['state'] === JOB_SUCCEEDED &&
     $store->get('opt-review')['result_hash'] === $body['report_hash'], 'decision survives fresh API process; job result unchanged', $failures, $passes);
 
+// --- Explicit application and rollback of actual dispatch limit ---
+$policyPath = '/api/v1/jobs/optimization-policy';
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', $policyPath, $token, '');
+$policy = json_decode($b, true)['policy'] ?? [];
+check($s === 200 && array_key_exists('limit', $policy) && $policy['limit'] === null &&
+    $policy['revision'] === 0, 'default dispatch remains unlimited', $failures, $passes);
+$apply = ['action'=>'apply','expected_revision'=>0,'job_id'=>'opt-review',
+    'rule'=>'cpu_pressure','report_hash'=>$body['report_hash']];
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $operatorToken, json_encode($apply));
+check($s === 403, 'operator cannot apply global dispatch policy', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $token,
+    json_encode(array_replace($apply,['report_hash'=>str_repeat('0',64)])));
+check($s === 409, 'policy refuses wrong report hash', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $token,
+    json_encode(array_replace($apply,['rule'=>'disk_pressure'])));
+check($s === 409, 'policy refuses unsupported action', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $token, json_encode($apply));
+$policy = json_decode($b,true)['policy'] ?? [];
+check($s === 200 && ($policy['limit'] ?? 0) === 1 && ($policy['rollback_available'] ?? false),
+    'explicit approval changes real dispatch limit', $failures, $passes);
+$rev = (int)($policy['revision'] ?? -1);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $token, json_encode($apply));
+check($s === 409, 'stale policy revision rejected', $failures, $passes);
+$store->create('opt-file-a', 1, $now, $operatorId, 'file_analysis', []);
+$store->create('opt-file-b', 1, $now, $operatorId, 'file_analysis', []);
+$first = $store->claimNext('w-route',['file_analysis'],$now,120);
+check(is_array($first) && in_array($first['id'], ['opt-file-a','opt-file-b'], true), 'first file analysis can lease', $failures, $passes);
+$secondId = ($first['id'] ?? '') === 'opt-file-a' ? 'opt-file-b' : 'opt-file-a';
+check($store->claimNext('w-route-2',['file_analysis'],$now,120) === null, 'second lease blocked by real limit', $failures, $passes);
+try {
+    $store->applyWorkerEvent('opt-direct-lease', $secondId, JOB_EVENT_LEASE, 'w-route-2', $now);
+    check(false, 'direct lease cannot bypass limit', $failures, $passes);
+} catch (JobTransitionException $error) {
+    check(true, 'direct lease cannot bypass limit', $failures, $passes);
+}
+$store->create('opt-another-audit',1,$now,$operatorId,'optimization_audit',[]);
+$other = $store->claimNext('w-route-2',['file_analysis','optimization_audit'],$now,120);
+check(($other['id'] ?? '') === 'opt-another-audit','unrelated audit remains dispatchable', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $token,
+    json_encode(['action'=>'rollback','expected_revision'=>$rev]));
+$restored = json_decode($b,true)['policy'] ?? [];
+check($s === 200 && array_key_exists('limit',$restored) && $restored['limit'] === null &&
+    count($restored['history'] ?? []) === 2, 'rollback restores original policy and keeps history', $failures, $passes);
+check(($store->claimNext('w-route-2',['file_analysis'],$now,120)['id'] ?? '') === $secondId,
+    'rollback restores real dispatch behavior', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', $policyPath, $token,
+    json_encode(['action'=>'rollback','expected_revision'=>$rev]));
+check($s === 409, 'replayed rollback refused', $failures, $passes);
+
 echo "\n$passes passed, $failures failed\n";
 
 // clean up the temporary database

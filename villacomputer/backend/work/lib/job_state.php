@@ -159,6 +159,31 @@ final class JobStore {
             )'
         );
         $this->migrate();
+        $this->pdo->exec("CREATE TABLE IF NOT EXISTS optimization_dispatch_history (
+            revision INTEGER PRIMARY KEY AUTOINCREMENT,
+            action TEXT NOT NULL CHECK(action IN ('apply','rollback')),
+            previous_limit INTEGER,
+            new_limit INTEGER,
+            source_job_id TEXT NOT NULL REFERENCES jobs(id),
+            report_hash TEXT NOT NULL,
+            rule TEXT NOT NULL,
+            actor_user_id INTEGER NOT NULL REFERENCES users(id),
+            changed_at INTEGER NOT NULL
+        )");
+    }
+
+    /** Null limit preserves the previous unrestricted generic dispatch. */
+    public function fileAnalysisLimit(): ?int {
+        $row = $this->pdo->query('SELECT new_limit FROM optimization_dispatch_history ORDER BY revision DESC LIMIT 1')->fetch();
+        return !$row || $row['new_limit'] === null ? null : (int)$row['new_limit'];
+    }
+
+    private function fileAnalysisAtCapacity(): bool {
+        $limit = $this->fileAnalysisLimit();
+        if ($limit === null) return false;
+        $count = (int)$this->pdo->query("SELECT COUNT(*) FROM jobs
+            WHERE kind = 'file_analysis' AND state IN ('LEASED','RUNNING','CANCEL_REQUESTED')")->fetchColumn();
+        return $count >= $limit;
     }
 
     /**
@@ -388,6 +413,9 @@ final class JobStore {
             }
 
             $from = (string)$job['state'];
+            if ($type === JOB_EVENT_LEASE && $job['kind'] === 'file_analysis' && $this->fileAnalysisAtCapacity()) {
+                throw new JobTransitionException('Dateianalyse: freigegebenes Parallelitätslimit erreicht.');
+            }
             $credit = self::isCreditJob($job);
             if ($credit && $type === JOB_EVENT_LEASE &&
                 ((int)$job['attempts'] !== 0 || (int)$job['max_attempts'] !== 1)) {
@@ -530,6 +558,13 @@ final class JobStore {
 
         $this->pdo->exec('BEGIN IMMEDIATE');
         try {
+            if ($this->fileAnalysisAtCapacity()) {
+                $wanted = array_values(array_filter($wanted, static fn(string $kind): bool => $kind !== 'file_analysis'));
+            }
+            if ($wanted === []) {
+                $this->pdo->exec('COMMIT');
+                return null;
+            }
             $placeholders = implode(',', array_fill(0, count($wanted), '?'));
             $query = $this->pdo->prepare(
                 "SELECT id, attempts FROM jobs WHERE state = ? AND kind IN ($placeholders)

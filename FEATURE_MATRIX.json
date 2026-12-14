@@ -172,6 +172,11 @@
       "id": "optimization-planning-review",
       "status": "IMPLEMENTED",
       "evidence": "Admin-only hash-bound decisions in additive SQLite table, owner-readable review preview, immutable per-rule decision, no execution permission. API regression tests added; CI pending."
+    },
+    {
+      "id": "reversible-dispatch-optimization",
+      "status": "IMPLEMENTED",
+      "evidence": "Admin explicit apply/rollback of global file_analysis admission limit tied to fresh approved report and compare-and-set revision, durable SQLite history. Existing and unrelated jobs unaffected. Regression tests added; CI pending. No measured improvement asserted."
     }
   ]
 }

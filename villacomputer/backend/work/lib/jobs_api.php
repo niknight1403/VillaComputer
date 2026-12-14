@@ -18,6 +18,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/enrollment.php';
 require_once __DIR__ . '/job_state.php';
 require_once __DIR__ . '/optimization_reviews.php';
+require_once __DIR__ . '/optimization_dispatch.php';
 
 const VC_WORKER_ID_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D';
 const VC_JOB_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -188,6 +189,40 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
 
     // ---- user surface ----------------------------------------------------
     $user = auth_require_user();
+
+    if ($path === '/api/v1/jobs/optimization-policy') {
+        vc_require_admin($user);
+        $policy = new OptimizationDispatchPolicy($pdo);
+        if ($method === 'GET') json_out(['ok' => true, 'policy' => $policy->view()]);
+        if ($method !== 'POST') json_out(['ok' => false, 'error' => 'Methode nicht erlaubt.'], 405);
+        $input = json_in();
+        $action = $input['action'] ?? null;
+        $revision = $input['expected_revision'] ?? null;
+        if (!is_int($revision) || $revision < 0 || !in_array($action, ['apply','rollback'], true)) {
+            json_out(['ok' => false, 'error' => 'Aktion und erwartete Revision erforderlich.'], 422);
+        }
+        try {
+            if ($action === 'apply') {
+                $jobId = $input['job_id'] ?? null;
+                $rule = $input['rule'] ?? null;
+                $hash = $input['report_hash'] ?? null;
+                if (array_diff(array_keys($input), ['action','expected_revision','job_id','rule','report_hash']) !== [] ||
+                    !is_string($jobId) || !preg_match(VC_JOB_ID_PATTERN, $jobId) ||
+                    !is_string($rule) || !is_string($hash) || !preg_match('/^[a-f0-9]{64}$/D', $hash)) {
+                    json_out(['ok' => false, 'error' => 'Bericht, Regel und Hash erforderlich.'], 422);
+                }
+                $result = $policy->apply($jobId, $rule, $hash, $revision, (int)$user['id'], time());
+            } else {
+                if (array_diff(array_keys($input), ['action','expected_revision']) !== []) {
+                    json_out(['ok' => false, 'error' => 'Ungültige Rollback-Parameter.'], 422);
+                }
+                $result = $policy->rollback($revision, (int)$user['id'], time());
+            }
+            json_out(['ok' => true, 'policy' => $result]);
+        } catch (JobTransitionException $error) {
+            json_out(['ok' => false, 'error' => $error->getMessage()], 409);
+        }
+    }
 
     if ($method === 'GET' && $path === '/api/v1/jobs') {
         $rows = $store->listVisible((int)$user['id'], ($user['role'] ?? '') === 'admin');
