@@ -135,13 +135,27 @@ Einstellungen. Eine explizite Abmeldung entfernt den überholten Hinweis,
 lässt die eingetippte Adresse aber stehen. Erst ein neuer Klick speichert
 die Adresse und führt die gewählte Aktion aus.
 
+Nachweis 010: [PR #31](https://github.com/niknight1403/VillaComputer/pull/31),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49355497021).
+Backend und Android waren am integrierten Commit grün; 18 Android-
+Verbindungstests wurden aus dem separaten Branch-Artefakt bestätigt.
+
+## 011 – Android-Serverwechsel mit echtem HTTPS-Timeout prüfen
+
+Der Einstellungs-Test verwendet zwei isolierte HTTPS-Server. Er prüft,
+dass ein blockierter Wechsel keinen Server kontaktiert, der Entwurf die
+lokale Abmeldung übersteht und der neue Server nur auf ausdrücklichen
+Klick abgefragt wird. Die erste Verbindung wartet tatsächlich vergeblich
+auf eine Antwort; ein zweiter Klick liefert eine gültige Statusantwort.
+Beide Anfragen müssen ohne Anmeldedaten bleiben. Kontostatus und Abmeldung
+sind in diesem Oberflächentest lokal gesteuert; weder Produktions-Login
+noch Prüfung auf einem physischen Android-Gerät werden damit nachgewiesen.
+
 ## Nächste Kandidaten
 
-011: Den vollständigen Android-Wechsel mit isoliertem Server und
-Offline-/Timeout-Fall abnehmen. Danach vorhandene Railway-Beta-Nachweise,
-Rechnerdiagnose, Portfolio-Oberfläche und APK-Prüfung in dieser Reihenfolge
-gegen den jeweils aktuellen Main abgleichen. Bereits integrierte parallele
-Arbeit nicht wiederholen oder doppelt zählen.
+012: Vorhandene Railway-Beta-Nachweise gegen die tatsächlich laufende
+Revision prüfen. Danach Rechnerdiagnose, Portfolio-Oberfläche und APK.
+Bereits integrierte parallele Arbeit nicht wiederholen oder doppelt zählen.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

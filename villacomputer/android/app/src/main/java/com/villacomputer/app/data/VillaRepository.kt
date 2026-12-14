@@ -1,6 +1,5 @@
 package com.villacomputer.app.data
 
-import kotlinx.coroutines.CancellationException
 import com.villacomputer.app.model.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -73,20 +72,7 @@ class VillaRepository(private val db: VillaLocalDatabase) {
         clear = { db.clearAuth() },
     )
 
-    suspend fun testHealth(baseUrl: String): RepoResult<HealthResponse> {
-        return try {
-            val h = ApiClient.checkHealth(baseUrl)
-            RepoResult.Live(h, message = backendHealthSummary(h))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: HealthReplyFailure) {
-            RepoResult.Error(e.message ?: "Serverantwort konnte nicht geprüft werden.")
-        } catch (e: IllegalArgumentException) {
-            RepoResult.Error("Verbindungstest fehlgeschlagen. Prüfe die HTTPS-Adresse und die Serverantwort.")
-        } catch (e: Exception) {
-            RepoResult.Error(connectionFailureMessage(e))
-        }
-    }
+    suspend fun testHealth(baseUrl: String): RepoResult<HealthResponse> = probeBackendHealth(baseUrl)
 
     suspend fun flushSyncQueue(settings: AppSettings): RepoResult<VillaStateResponse> {
         val pending = db.getPendingMutations()
