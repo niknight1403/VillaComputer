@@ -17,6 +17,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/enrollment.php';
 require_once __DIR__ . '/job_state.php';
+require_once __DIR__ . '/optimization_reviews.php';
 
 const VC_WORKER_ID_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D';
 const VC_JOB_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -208,6 +209,39 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
             json_out(['ok' => false, 'error' => 'Kein Zugriff auf diesen Job.'], 403);
         }
         json_out(['ok' => true, 'job' => vc_job_detail($store, $job)]);
+    }
+
+    if (preg_match('#^/api/v1/jobs/([A-Za-z0-9_-]{1,64})/optimization-review$#', $path, $m)) {
+        if (!in_array($method, ['GET', 'POST'], true)) {
+            json_out(['ok' => false, 'error' => 'Methode nicht erlaubt.'], 405);
+        }
+        if ($method === 'POST') vc_require_admin($user);
+        $job = $store->get($m[1]);
+        if ($job === null) {
+            json_out(['ok' => false, 'error' => 'Job nicht gefunden.'], 404);
+        }
+        if (!vc_job_may_read($job, $user)) {
+            json_out(['ok' => false, 'error' => 'Kein Zugriff auf diesen Job.'], 403);
+        }
+        $reviews = new OptimizationReviewStore($pdo);
+        try {
+            if ($method === 'POST') {
+                $input = json_in();
+                $rule = $input['rule'] ?? null;
+                $decision = $input['decision'] ?? null;
+                $hash = $input['report_hash'] ?? null;
+                if (array_diff(array_keys($input), ['rule', 'decision', 'report_hash']) !== [] ||
+                    !is_string($rule) || !is_string($decision) ||
+                    !in_array($decision, ['approved_for_planning', 'rejected'], true) ||
+                    !is_string($hash) || !preg_match('/^[a-f0-9]{64}$/D', $hash)) {
+                    json_out(['ok' => false, 'error' => 'Regel, Entscheidung und Berichtshash erforderlich.'], 422);
+                }
+                $reviews->decide($m[1], $rule, $decision, $hash, (int)$user['id'], time());
+            }
+            json_out(['ok' => true, 'review' => $reviews->preview($m[1])]);
+        } catch (JobTransitionException $error) {
+            json_out(['ok' => false, 'error' => $error->getMessage()], 409);
+        }
     }
 
     if ($method === 'POST' && $path === '/api/v1/jobs') {
