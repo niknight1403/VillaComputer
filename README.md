@@ -19,11 +19,12 @@ Ein Auftrag ist 60 Sekunden reserviert. Danach kann ein anderer Rechner ihn
 PHP 8.2+ mit PDO SQLite und Python 3.10+ genügen. Im Projektstamm ausführen.
 
 ```sh
+python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 python3 -B -m unittest discover -s worker
 python3 tests/compute.py
 ```
 
-Der zweite Befehl startet einen temporären PHP-Server auf der Loopback-Adresse
+Der letzte Befehl startet einen temporären PHP-Server auf der Loopback-Adresse
 und führt zwei Diagnosen mit eigener SQLite-Datenbank aus. Dabei prüft er
 Anmeldung, Sitzungssperre nach Logout, Ablehnung nicht erlaubter Aufträge
 und die Übernahme eines abgelaufenen Auftrags. Die Datenbank wird danach gelöscht.
