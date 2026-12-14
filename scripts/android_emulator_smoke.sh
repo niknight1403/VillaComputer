@@ -121,7 +121,9 @@ done
 [[ "$visible" == true ]]
 [[ "$(adb_cmd shell pidof "$pkg" | tr -d '\r')" =~ ^[0-9]+$ ]]
 adb_cmd logcat -b crash -d -v brief > "$out/crash.txt"
-! grep -Fq "Process: $pkg," "$out/crash.txt"
+if grep -Fq "Process: $pkg," "$out/crash.txt"; then
+  echo "Ein App-Absturz wurde auf dem Emulator erkannt."; exit 1
+fi
 adb_cmd exec-out screencap -p > "$out/dashboard.png"
 python3 - "$out/dashboard.png" "$out/emulator-evidence.json" "$GITHUB_SHA" "$digest" "$version" <<'PY'
 import json, pathlib, sys
