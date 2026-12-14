@@ -266,6 +266,24 @@ class TestGenericJobs(unittest.TestCase):
             worker.run(job)
             llm.complete.assert_called_once()
 
+    def test_optimization_job_reports_measured_disk_and_never_changes_state(self):
+        worker = Worker(self.url, "node-1", KEY)
+        job = dict(generic_job(), kind="optimization_audit", payload={"rules": ["disk_pressure"]})
+        self.server.replies = [(200, {"ok": True, "job": job}),
+                               (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.base)}):
+            self.assertEqual(worker.work_once(["optimization_audit"]), "completed job-1")
+        result = self.server.requests[-1][2]["result"]
+        self.assertEqual(result["mode"], "read_only")
+        self.assertEqual(result["changes_applied"], [])
+        self.assertIn("workspace_disk_free_bytes", result["metrics"])
+        self.assertEqual(result["evaluations"][0]["rule"], "disk_pressure")
+
+    def test_optimization_job_rejects_path_override(self):
+        worker = Worker(self.url, "node-1", KEY)
+        with self.assertRaisesRegex(ValueError, "Invalid optimization audit payload"):
+            worker.run({"kind": "optimization_audit", "payload": {"root": "/etc"}})
+
     def test_claim_rejects_a_bogus_job(self):
         worker = Worker(self.url, "node-1", KEY)
         for job in [dict(generic_job(), kind="shell"), dict(generic_job(), id="bad/id"),

@@ -109,12 +109,14 @@ def telemetry():
 
 
 # Kinds this worker can execute. Everything else is refused, never faked.
-SUPPORTED_KINDS = ("file_analysis", "llm_inference")
+SUPPORTED_KINDS = ("file_analysis", "llm_inference", "optimization_audit")
 
 if __package__:
     from .experiential import ExperientialGateway, GatewayError
+    from .optimization import audit_resources
 else:
     from experiential import ExperientialGateway, GatewayError
+    from optimization import audit_resources
 
 # A filesystem scan is bounded, so a huge tree cannot run forever.
 MAX_DEPTH = 32
@@ -374,6 +376,13 @@ class Worker:
                 raise GatewayError("CREDIT_JOB_REQUIRES_SINGLE_ATTEMPT")
             return self.llm.complete(payload.get("messages"), payload.get("model"),
                                      payload.get("stream", False), payload.get("tools"))
+        if kind == "optimization_audit":
+            payload = job.get("payload")
+            if payload is None or payload == []:
+                payload = {}
+            if not isinstance(payload, dict) or set(payload) - {"rules"}:
+                raise ValueError("Invalid optimization audit payload")
+            return audit_resources(authorized_root(), telemetry(), payload.get("rules"))
         if kind != "file_analysis":
             raise ValueError("unsupported job kind")
         payload = job.get("payload")

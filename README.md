@@ -124,3 +124,13 @@ For the exact model id gpt-6.3-astra, use the same gateway (base URL https://api
 Single authorized credit acceptance: after merge to main, configure the GitHub Actions secret EXPLABS_API_KEY and manually run the Experiential Astra credits probe workflow on main. It issues one small completion (128 output-token cap), prints actual text, model, provider, usage and reported USD cost. No paid probe on push or PR. For local execution with the secret injected by your secret manager: VC_EXPLABS_ALLOW_CREDITS=1 python3 worker/experiential.py --credits-probe. A zero charge can reflect a promotion; non-BYOK alone does not prove a credit deduction. No live result is claimed until the probe actually succeeds.
 
 Astra credit jobs are single-attempt at the backend and worker boundaries. Restart and dead-letter requeue are refused for the exact credit model, even after a transient error. A new job ID requires a deliberate new submission after reconciling provider usage. This does not guarantee provider-level exactly-once billing; a lost response may have already consumed credits. Free jobs retain normal retry behavior.
+
+### Read-only optimization audit
+
+The worker supports the opt-in kind `optimization_audit` in VC_KINDS. An administrator can create a job using the existing authenticated POST /api/v1/jobs endpoint, for example:
+
+```json
+{"id":"optimization-001","kind":"optimization_audit","max_attempts":1,"payload":{"rules":["cpu_pressure","memory_pressure","disk_pressure"]}}
+```
+
+The report contains observed CPU, host available RAM, and workspace filesystem free space when available. It evaluates only the three hard-coded rules, records unavailable metrics honestly, and marks suggestions as requiring review. Results are stored via the existing job API and can be retrieved through GET /api/v1/jobs/{id}. No automatic configuration change, file deletion, external model call, approval execution or rollback engine is implemented. No retail data or APK binaries are included. See docs/cartpulse-integration-audit.md.

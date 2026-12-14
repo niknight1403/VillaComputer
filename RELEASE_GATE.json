@@ -67,7 +67,7 @@
     {
       "id": "live-llm-inference",
       "status": "BLOCKED",
-      "reason": "No provider credential and no Ollama instance. Inference is reported as NOT_CONFIGURED, never simulated."
+      "reason": "Experiential runtime exists on main; real provider credential, live inference and usage not verified. Ollama not configured."
     },
     {
       "id": "production-hosting-verification",
