@@ -14,7 +14,10 @@ REVISION = re.compile(r"[0-9a-f]{40}")
 PACKAGE_LINE = re.compile(
     r"package: name='([a-zA-Z0-9_.]+)' versionCode='([0-9]{1,10})' versionName='([^'\x00-\x1f]{1,120})'(?: .*)?"
 )
-CERT_LINE = re.compile(r"Signer #([1-9][0-9]*) certificate SHA-256 digest: ([0-9a-fA-F]{64})")
+CERT_LINE = re.compile(
+    r"(Signer #1 |V[23] Signer: )certificate SHA-256 digest: ([0-9a-fA-F]{64})"
+)
+ANY_CERT = re.compile(r".*Signer.*certificate SHA-256 digest: .*")
 
 
 def fail_unless(condition, message):
@@ -47,16 +50,24 @@ def parse_badging(output):
 
 def parse_signing(output):
     lines = output.splitlines()
-    certificates = [
-        row.groups() for row in map(CERT_LINE.fullmatch, lines) if row is not None
-    ]
-    fail_unless(lines.count("Number of signers: 1") == 1 and len(certificates) == 1
-                and certificates[0][0] == "1", "Genau ein Signaturzertifikat wird erwartet.")
+    cert_rows = [line for line in lines if ANY_CERT.fullmatch(line)]
+    matches = [CERT_LINE.fullmatch(line) for line in cert_rows]
+    fail_unless(lines.count("Number of signers: 1") == 1 and matches and all(matches),
+                "Genau ein eindeutig lesbares Signaturzertifikat wird erwartet.")
+    certificates = [match.groups() for match in matches]
+    labels = [label for label, _ in certificates]
+    fingerprints = {digest.lower() for _, digest in certificates}
+    fail_unless(len(set(labels)) == len(labels) and len(fingerprints) == 1
+                and ("Signer #1 " not in labels or len(labels) == 1),
+                "Widersprüchliche Signaturzertifikate oder doppelte Einträge.")
     schemes = [f"v{n}" for n in (2, 3) if any(
         line.startswith(f"Verified using v{n} scheme ") and line.endswith(": true") for line in lines
     )]
     fail_unless(bool(schemes), "Mindestens APK-Signaturschema v2 oder v3 muss verifiziert sein.")
-    return {"signer_sha256": certificates[0][1].lower(), "verified_schemes": schemes}
+    fail_unless(not any(line.startswith(("Verified using v3.1 scheme ", "Verified using v3.2 scheme "))
+                        and line.endswith(": true") for line in lines),
+                "Signaturlinien mit Schlüsselrotation sind nicht Teil dieser Debug-Prüfung.")
+    return {"signer_sha256": next(iter(fingerprints)), "verified_schemes": schemes}
 
 
 def inspect(apk, tools, expected_sha=None):

@@ -38,6 +38,19 @@ class DebugApkEvidenceTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 parse_signing(bad)
 
+    def test_build_tools_r37_format_and_differing_scheme_certificates(self):
+        r37 = SIGNING.replace("Signer #1 certificate", "V2 Signer: certificate")
+        self.assertEqual(parse_signing(r37)["signer_sha256"], "a" * 64)
+        identical = r37 + "V3 Signer: certificate SHA-256 digest: " + "a" * 64
+        self.assertEqual(parse_signing(identical)["signer_sha256"], "a" * 64)
+        for ambiguous in (
+            r37 + "V3 Signer: certificate SHA-256 digest: " + "b" * 64,
+            r37 + "V2 Signer: certificate SHA-256 digest: " + "a" * 64,
+            r37 + "Verified using v3.1 scheme (APK Signature Scheme v3.1): true",
+        ):
+            with self.assertRaises(ValueError):
+                parse_signing(ambiguous)
+
     @patch("scripts.verify_debug_apk.tool_output")
     def test_wrong_expected_sha_fails_before_invoking_tools(self, tool):
         with tempfile.TemporaryDirectory() as d:
