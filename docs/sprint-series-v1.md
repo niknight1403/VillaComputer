@@ -171,11 +171,25 @@ mit Fehler. Ohne Soll-Revision prüft das Werkzeug nur den Serververtrag.
 Es prüft weder eine Anmeldung noch die Ausführung eines Worker-Auftrags.
 Ein neues Image muss separat ausgerollt werden; dieser Sprint rollt nichts aus.
 
+Nachweis 012: [PR #33](https://github.com/niknight1403/VillaComputer/pull/33),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49358546756)
+und [Live-Kompatibilitätsprüfung](https://github.com/niknight1403/VillaComputer/actions/runs/49358546750).
+Railway war mit Schema 1.3 erreichbar; der laufende Build meldete noch keine Revision.
+
+## 013 – Rechnerdiagnose mit Auftragsnummer und lesbarem Ergebnis
+
+Der Android-Client übernimmt eine Auftragsnummer nur bei ausdrücklich
+bestätigter Warteschlange. Die Oberfläche unterscheidet wartende, laufende
+und abgeschlossene Diagnosen und zeigt geprüfte Messwerte eines
+abgeschlossenen Auftrags statt Roh-JSON. Optionale Werte bleiben leer, wenn
+der Worker sie nicht liefert. Messwerte sind ein Zeitstempel-Snapshot,
+keine Live-Metrik. Die Integrationsprüfung verwendet ein isoliertes
+PHP/SQLite-Backend, Einmalcodes und einen echten lokalen Python-Worker.
+
 ## Nächste Kandidaten
 
-013: Rechnerdiagnose und sichtbaren Worker-Status absichern; danach
-Portfolio-Oberfläche und APK. Bereits integrierte parallele Arbeit
-nicht wiederholen oder doppelt zählen.
+014: Portfolio-Oberfläche und ehrliche leere Zustände; danach APK-Nachweise.
+Bereits integrierte parallele Arbeit nicht wiederholen oder doppelt zählen.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

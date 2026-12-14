@@ -344,9 +344,10 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     submittingDiagnostics = false,
-                    bannerMessage = if (result.isSuccess) "Diagnose eingereiht. Ein Worker übernimmt die Aufgabe."
-                        else (result.exceptionOrNull() as? java.io.IOException)?.message
-                            ?: "Diagnose nicht bestätigt. Bitte zuerst die Auftragsliste prüfen.",
+                    bannerMessage = result.getOrNull()?.let { id ->
+                        "Diagnose #$id wartet auf einen Rechner."
+                    } ?: (result.exceptionOrNull() as? java.io.IOException)?.message
+                        ?: "Diagnose nicht bestätigt. Bitte zuerst die Auftragsliste prüfen.",
                 )
             }
             workerRefresh?.cancel()

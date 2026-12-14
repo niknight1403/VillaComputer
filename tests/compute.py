@@ -104,11 +104,21 @@ def run(directory, shared, source_site, worker_path):
             assert value.encode() not in result.stdout + result.stderr
         call('compute/enroll', identity, code, 401)
         call('compute/heartbeat', dict(pulse, worker='other'), secret, 401)
-        call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        receipt = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        assert receipt['ok'] is True and receipt['status'] == 'queued' and receipt['id'] > 0
+        queued = call('compute/status', token=token)['jobs'][0]
+        assert queued['id'] == receipt['id'] and queued['status'] == 'queued'
+        assert queued['output'] == '' and not queued['worker']
         subprocess.run(cli + ['--once'], check=True, env=env, timeout=15)
         status = call('compute/status', token=token)
         assert status['workers'][0]['access'] == 'individual'
-        assert status['jobs'][0]['status'] == 'completed'
+        completed = status['jobs'][0]
+        assert completed['id'] == receipt['id'] and completed['status'] == 'completed'
+        assert completed['worker'] == 'paired'
+        reading = json.loads(completed['output'])
+        assert reading['cpu_count'] == os.cpu_count()
+        assert type(reading['memory_mb']) is int and reading['memory_mb'] >= 0
+        assert type(reading['timestamp']) is int and reading['timestamp'] > 0
         assert call('health')['capabilities']['compute_workers'] == 'ONLINE'
 
         # Same URL shape and permissions as Android. Use an actual worker audit
@@ -194,6 +204,9 @@ def run(directory, shared, source_site, worker_path):
         call('compute/result', late, final_key, 409)
         retry = call('compute/heartbeat', pulse, final_key)['job']
         assert retry['id'] == claim['id'] and retry['lease'] != claim['lease']
+        running = call('compute/status', token=token)['jobs'][0]
+        assert running['id'] == retry['id'] and running['status'] == 'running'
+        assert running['worker'] == 'paired' and running['output'] == ''
         call('compute/result', dict(late, lease=retry['lease'], output='retried'), final_key)
         call('compute/revoke', identity, token)
         call('compute/heartbeat', pulse, rotated, 401)

@@ -400,19 +400,9 @@ private fun WorkerPanel(
                 ) {
                     Text(if (ui.submittingDiagnostics) "Sende …" else "Diagnose einreihen")
                 }
-                status.jobs.take(5).forEach { job ->
+                status.jobs.asSequence().filter { it.kind == "diagnostics" }.take(5).forEach { job ->
                     HorizontalDivider(color = vc.border)
-                    val label = when (job.status) {
-                        "queued" -> "Wartet"
-                        "running" -> "Läuft"
-                        "completed" -> "Abgeschlossen"
-                        else -> job.status
-                    }
-                    Text("#${job.id} · $label ${job.worker.orEmpty()}", fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(vertical = 6.dp))
-                    if (!job.output.isNullOrBlank()) {
-                        Text(job.output, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
-                    }
+                    DiagnosticJobRow(job)
                 }
             }
         }
