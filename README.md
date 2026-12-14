@@ -5,7 +5,12 @@
 Ein Admin kann über das Android-Dashboard einen Diagnoseauftrag einreihen.
 Der nächste freie Python-Worker liefert die Anzahl logischer CPUs, den physischen
 RAM in MiB (0 bei unbekanntem Wert), Plattform und Zeitstempel. Die Angaben
-stammen vom Worker. Sie messen weder die Auslastung noch ein Containerlimit.
+stammen vom Worker. Unter Linux misst der Worker zusätzlich die CPU-Auslastung über etwa 100 ms
+und meldet MemAvailable in MiB, sofern /proc diese Daten bereitstellt.
+Die Werte beziehen sich auf das sichtbare System und können von Containerlimits
+abweichen. Nach 60 Sekunden ohne Meldung blendet die App die Auslastungswerte aus.
+Allgemeine Jobs unter /api/v1/jobs und ausführbare Diagnoseaufträge unter
+/api/v1/compute/jobs haben getrennte Warteschlangen.
 Ein Auftrag ist 60 Sekunden reserviert. Danach kann ein anderer Rechner ihn
 übernehmen. Unterstützt wird ausschließlich die fest definierte Diagnose.
 

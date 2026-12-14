@@ -26,6 +26,19 @@ class WorkerStatusTest {
     }
 
     @Test
+    fun workerReadingsExpireAtSixtySecondsAndAllowPartialReports() {
+        val node = json.decodeFromString<WorkerHeartbeat>(
+            """{"worker":"pc","last_seen":500,"cpu_count":4,"memory_mb":8192,"cpu_pct":0,"available_mb":512}"""
+        )
+        assertEquals("CPU 0 % · 512 MiB RAM verfügbar", node.usageLabel(559))
+        assertNull(node.usageLabel(560))
+        assertNull(node.usageLabel(499))
+        assertEquals("CPU 0 %", node.copy(availableMb = null).usageLabel(500))
+        assertEquals("512 MiB RAM verfügbar", node.copy(cpuPct = null).usageLabel(500))
+        assertNull(node.copy(cpuPct = 101, availableMb = -1L).usageLabel(500))
+    }
+
+    @Test
     fun adminWithoutEmailCanReadState() {
         val state = json.decodeFromString<VillaStateResponse>(
             """{"ok":true,"user":{"id":1,"email":null,"role":"admin"}}"""
@@ -43,6 +56,7 @@ class WorkerStatusTest {
         )
         assertEquals(8192L, state.workers.single().memoryMb)
         assertNull(state.workers.single().paused)
+        assertNull(state.workers.single().usageLabel(state.serverTime))
         assertNull(state.jobs.first().output)
         assertEquals("ok", state.jobs.last().output)
     }

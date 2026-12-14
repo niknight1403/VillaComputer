@@ -35,7 +35,7 @@
     {
       "id": "live-hardware-telemetry",
       "status": "PARTIAL",
-      "evidence": "Worker-reported CPU count and RAM. No GPU or utilization."
+      "evidence": "CPU count, RAM, Linux CPU utilization and available memory. No GPU."
     },
     {
       "id": "real-llm-inference",

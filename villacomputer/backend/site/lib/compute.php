@@ -10,6 +10,11 @@ function vc_compute_schema(PDO $pdo): void {
         cpu_count INTEGER NOT NULL,
         memory_mb INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS vc_worker_metrics (
+        worker TEXT PRIMARY KEY REFERENCES vc_workers(worker) ON DELETE CASCADE,
+        cpu_pct INTEGER CHECK(cpu_pct BETWEEN 0 AND 100),
+        available_mb INTEGER CHECK(available_mb >= 0)
+    );
     CREATE TABLE IF NOT EXISTS vc_intake (
         worker TEXT PRIMARY KEY REFERENCES vc_workers(worker) ON DELETE CASCADE,
         paused INTEGER NOT NULL CHECK(paused IN (0,1))
@@ -47,7 +52,7 @@ function vc_worker_auth(): void {
 
 // Claim at most one job per worker. Only the successful claimant receives
 // the lease secret, so a stale process using the same name cannot finish it.
-function vc_heartbeat(PDO $pdo, string $worker, int $cpu, int $memory): ?array {
+function vc_heartbeat(PDO $pdo, string $worker, int $cpu, int $memory, ?int $cpuPct = null, ?int $available = null): ?array {
     $pdo->exec('BEGIN IMMEDIATE');
     try {
         $now = time();
@@ -55,6 +60,11 @@ function vc_heartbeat(PDO $pdo, string $worker, int $cpu, int $memory): ?array {
             VALUES (?, ?, ?, ?) ON CONFLICT(worker) DO UPDATE SET last_seen=excluded.last_seen,
             cpu_count=excluded.cpu_count, memory_mb=excluded.memory_mb')
             ->execute([$worker, $now, $cpu, $memory]);
+        // A missing measurement must not carry over from an older heartbeat.
+        $pdo->prepare('INSERT INTO vc_worker_metrics(worker, cpu_pct, available_mb)
+            VALUES (?, ?, ?) ON CONFLICT(worker) DO UPDATE SET
+            cpu_pct=excluded.cpu_pct, available_mb=excluded.available_mb')
+            ->execute([$worker, $cpuPct, $available]);
         $pdo->prepare("UPDATE vc_jobs SET status='queued', worker=NULL, lease_hash=NULL, lease_until=NULL
             WHERE status='running' AND lease_until <= ?")->execute([$now]);
         $query = $pdo->prepare("SELECT id, kind FROM vc_jobs WHERE status='queued'
@@ -98,11 +108,15 @@ function vc_compute(PDO $pdo, string $path, string $method): void {
         if ($route === 'heartbeat') {
             $cpu = $input['cpu_count'] ?? null;
             $memory = $input['memory_mb'] ?? null;
+            $cpuPct = $input['cpu_pct'] ?? null;
+            $available = $input['available_mb'] ?? null;
             if (!is_int($cpu) || $cpu < 1 || $cpu > 65536 ||
-                !is_int($memory) || $memory < 0 || $memory > 2147483647) {
+                !is_int($memory) || $memory < 0 || $memory > 2147483647 ||
+                (array_key_exists('cpu_pct', $input) && (!is_int($cpuPct) || $cpuPct < 0 || $cpuPct > 100)) ||
+                (array_key_exists('available_mb', $input) && (!is_int($available) || $available < 0 || $available > $memory))) {
                 json_out(['ok' => false, 'error' => 'Ungültige Hardwaredaten.'], 422);
             }
-            json_out(['ok' => true, 'job' => vc_heartbeat($pdo, $worker, $cpu, $memory)]);
+            json_out(['ok' => true, 'job' => vc_heartbeat($pdo, $worker, $cpu, $memory, $cpuPct, $available)]);
         }
 
         $id = $input['id'] ?? null;
@@ -157,8 +171,8 @@ function vc_compute(PDO $pdo, string $path, string $method): void {
     }
 
     $now = time();
-    $workers = $pdo->query('SELECT worker, last_seen, cpu_count, memory_mb, COALESCE(paused,0) AS paused
-        FROM vc_workers LEFT JOIN vc_intake USING(worker)
+    $workers = $pdo->query('SELECT worker, last_seen, cpu_count, memory_mb, cpu_pct, available_mb, COALESCE(paused,0) AS paused
+        FROM vc_workers LEFT JOIN vc_intake USING(worker) LEFT JOIN vc_worker_metrics USING(worker)
         ORDER BY last_seen DESC, worker LIMIT 100')->fetchAll(PDO::FETCH_ASSOC);
     foreach ($workers as $i => $row) {
         $workers[$i]['paused'] = (bool)$row['paused'];

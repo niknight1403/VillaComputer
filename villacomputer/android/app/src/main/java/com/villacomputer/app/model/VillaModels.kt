@@ -318,7 +318,17 @@ data class WorkerHeartbeat(
     @SerialName("cpu_count") val cpuCount: Int,
     @SerialName("memory_mb") val memoryMb: Long,
     val paused: Boolean? = null,
-)
+    @SerialName("cpu_pct") val cpuPct: Int? = null,
+    @SerialName("available_mb") val availableMb: Long? = null,
+) {
+    fun usageLabel(nowSec: Long): String? {
+        if (lastSeen <= 0L || nowSec - lastSeen !in 0L..59L) return null
+        return listOfNotNull(
+            cpuPct?.takeIf { it in 0..100 }?.let { "CPU $it %" },
+            availableMb?.takeIf { it in 0L..memoryMb }?.let { "$it MiB RAM verfügbar" },
+        ).joinToString(" · ").ifEmpty { null }
+    }
+}
 
 @Serializable
 data class WorkerJob(

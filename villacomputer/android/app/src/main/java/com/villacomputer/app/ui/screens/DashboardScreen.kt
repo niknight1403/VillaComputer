@@ -10,6 +10,9 @@ import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.produceState
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -332,6 +335,16 @@ private fun WorkerPanel(
             else -> {
                 Text("Stand ${formatClockDe(status.serverTime)}", color = vc.mutedText, fontSize = 12.sp)
                 if (status.workers.isEmpty()) Text("Noch kein Rechner verbunden. Aufträge bleiben in der Warteschlange.")
+                // Anchor to the server clock. Readings expire even when polling is disabled.
+                val received = ui.workerReceivedMs
+                fun serverNow() = status.serverTime + (SystemClock.elapsedRealtime() - received) / 1000L
+                val clock = produceState(serverNow(), received) {
+                    do {
+                        value = serverNow()
+                        delay(1000L)
+                    } while (value < status.serverTime + 60L)
+                }
+                val now = maxOf(clock.value, serverNow())
                 status.workers.forEach { node ->
                     Spacer(Modifier.height(8.dp))
                     Text(node.worker, fontWeight = FontWeight.SemiBold)
@@ -346,7 +359,10 @@ private fun WorkerPanel(
                             else -> "Auftragsannahme pausieren"
                         })
                     }
-                    Text("${node.cpuCount} CPUs · ${node.memoryMb} MB RAM", fontSize = 13.sp)
+                    Text("${node.cpuCount} CPUs · ${node.memoryMb} MiB RAM", fontSize = 13.sp)
+                    node.usageLabel(now)?.let { usage ->
+                        Text(usage, color = vc.cyan, fontSize = 13.sp)
+                    }
                     Text("Letzte Meldung ${formatRelativeDe(node.lastSeen)}", color = vc.mutedText, fontSize = 12.sp)
                 }
                 Button(

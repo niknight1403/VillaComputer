@@ -11,8 +11,9 @@ jobs:
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y php-cli php-sqlite3
-          diff -qr --exclude=data villacomputer/backend/{site,work}
+          diff -qr --exclude=data --exclude=tests villacomputer/backend/{site,work}
           find villacomputer/backend/site -name '*.php' -print0 | xargs -0 -n1 php -l
+          bash villacomputer/backend/work/tests/run_all.sh
           python3 -B -m unittest discover -s worker
           python3 tests/compute.py
   android:

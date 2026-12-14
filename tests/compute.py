@@ -24,7 +24,7 @@ def run(directory):
     key = secrets.token_hex(32)
     bootstrap = secrets.token_hex(32)
     server = subprocess.Popen(['php', '-S', address, 'api.php'], cwd=site,
-                              env=dict(os.environ, VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_WORKER_KEY=key))
+                              env=dict(os.environ, VC_DATA_DIR=str(site / "data"), VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_WORKER_KEY=key))
 
     def call(path, body=None, token='', expected=200):
         conn = http.client.HTTPConnection(address, timeout=5)
@@ -62,6 +62,10 @@ def run(directory):
         call('compute/status', expected=401)
         call('compute/heartbeat', {}, token, 401)
         call('compute/jobs', {'kind': 'shell'}, token, 422)
+        call('jobs', dict(id='general'), token, 201)
+        general = call('state', token=token)['jobs'][0]
+        assert general['status'] == 'WARTEND' and general['state'] == 'QUEUED'
+        assert all(isinstance(general[k], str) for k in ('title', 'job_type', 'priority'))
         for i in range(2):
             job = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
             if i == 0:
@@ -91,6 +95,13 @@ def run(directory):
         assert state['jobs'][0]['status'] == 'queued'
         worker = next(w for w in state['workers'] if w['worker'] == 'local')
         assert worker['paused'] is True and worker['cpu_count'] == 8
+        for invalid in [dict(cpu_pct=101), dict(cpu_pct=True), dict(available_mb=1025), dict(available_mb=-1)]:
+            call('compute/heartbeat', dict(local, **invalid), key, 422)
+        for values in [dict(cpu_pct=0, available_mb=1024), dict(cpu_pct=100), {}]:
+            assert call('compute/heartbeat', dict(local, **values), key)['job'] is None
+            sample = next(w for w in call('compute/status', token=token)['workers'] if w['worker'] == 'local')
+            assert sample['cpu_pct'] == values.get('cpu_pct')
+            assert sample['available_mb'] == values.get('available_mb')
         other = call('compute/heartbeat', heartbeat, key)['job']
         assert other['id'] == pending['id']
         call('compute/intake', dict(pause, worker='first'), token)

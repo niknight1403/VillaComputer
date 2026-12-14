@@ -26,8 +26,45 @@ def parse_origin(value):
     return url
 
 
+def cpu_ticks():
+    with open("/proc/stat", encoding="ascii") as stat:
+        fields = stat.readline().split()
+    if len(fields) < 5 or fields[0] != "cpu":
+        raise ValueError("Missing aggregate CPU counters")
+    # guest and guest_nice are already included in user and nice.
+    ticks = [int(value) for value in fields[1:9]]
+    if min(ticks) < 0:
+        raise ValueError("Invalid CPU counters")
+    return sum(ticks), sum(ticks[3:5])  # total, idle including iowait
+
+
+def linux_metrics(memory_mb):
+    metrics = {}
+    try:
+        total, idle = cpu_ticks()
+        time.sleep(0.1)  # Provide a sample even on the first heartbeat or --once.
+        end_total, end_idle = cpu_ticks()
+        elapsed, waiting = end_total - total, end_idle - idle
+        if elapsed > 0 and 0 <= waiting <= elapsed:
+            metrics["cpu_pct"] = round(100 * (elapsed - waiting) / elapsed)
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/meminfo", encoding="ascii") as meminfo:
+            for line in meminfo:
+                match = re.fullmatch(r"MemAvailable:\s+(\d+)\s+kB\s*", line)
+                if match:
+                    available = int(match[1]) // 1024
+                    if memory_mb > 0 and available <= memory_mb:
+                        metrics["available_mb"] = available
+                    break
+    except (OSError, ValueError):
+        pass
+    return metrics
+
+
 def telemetry():
-    # Report physical host RAM, not available memory or a container quota.
+    # Total physical host RAM, not a container quota.
     memory_mb = 0
     try:
         pages = os.sysconf("SC_PHYS_PAGES")
@@ -39,7 +76,10 @@ def telemetry():
     cpus = os.cpu_count()
     if not cpus:
         raise ProtocolError("CPU count unavailable")
-    return {"cpu_count": cpus, "memory_mb": memory_mb}
+    measurements = {"cpu_count": cpus, "memory_mb": memory_mb}
+    if sys.platform == "linux":
+        measurements.update(linux_metrics(memory_mb))
+    return measurements
 
 
 class Worker:

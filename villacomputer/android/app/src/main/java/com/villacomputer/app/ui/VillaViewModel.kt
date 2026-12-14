@@ -39,6 +39,7 @@ data class VillaUiState(
     val settings: AppSettings,
     val user: UserInfo? = null,
     val workerStatus: WorkerStatus? = null,
+    val workerReceivedMs: Long = 0L,
     val workerError: String? = null,
     val submittingDiagnostics: Boolean = false,
     val updatingWorker: String? = null,
@@ -249,6 +250,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     workerStatus = result.getOrNull(),
+                    workerReceivedMs = android.os.SystemClock.elapsedRealtime(),
                     workerError = result.exceptionOrNull()?.let { error ->
                         if (error is java.io.IOException) error.message else "Ungültige Worker-Antwort."
                     },

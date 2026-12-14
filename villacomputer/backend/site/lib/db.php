@@ -41,7 +41,8 @@ function db(?string $filename = null): PDO {
     static $pool = [];
     $name = $filename ?: 'app.db';
     if (isset($pool[$name])) return $pool[$name];
-    $dir = dirname(__DIR__) . '/data';
+    // VC_DATA_DIR lets tests use a temporary database; production uses ./data.
+    $dir = rtrim((string)(getenv('VC_DATA_DIR') ?: dirname(__DIR__) . '/data'), '/');
     if (!is_dir($dir)) {
         @mkdir($dir, 0700, true);
     }

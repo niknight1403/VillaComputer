@@ -1,4 +1,5 @@
 """Exercise the CLI against a local HTTP server without external dependencies."""
+import io
 import json
 import os
 from pathlib import Path
@@ -6,16 +7,34 @@ import subprocess
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from secrets import token_hex
 
 if __package__:
-    from .worker import Worker
+    from .worker import Worker, linux_metrics
 else:
-    from worker import Worker
+    from worker import Worker, linux_metrics
 
 KEY = token_hex(24)
 JOB = {"id": 13, "kind": "diagnostics", "lease": token_hex(16)}
+
+
+class TestTelemetry(unittest.TestCase):
+    def test_linux_samples(self):
+        readings = [io.StringIO("cpu 10 0 0 100 8 0 0 0 1 0\n"),
+                    io.StringIO("cpu 35 0 0 150 33 0 0 0 20 0\n"),
+                    io.StringIO("MemTotal: 8192 kB\nMemAvailable:  4097 kB\n")]
+        with patch("builtins.open", side_effect=readings):
+            self.assertEqual(linux_metrics(8), {"cpu_pct": 25, "available_mb": 4})
+
+    def test_optional_samples(self):
+        with patch("builtins.open", side_effect=PermissionError):
+            self.assertEqual(linux_metrics(8), {})
+        readings = [io.StringIO("cpu 1 0 0 10"), io.StringIO("cpu 1 0 0 10"),
+                    io.StringIO("MemAvailable: 9216 kB")]
+        with patch("builtins.open", side_effect=readings):
+            self.assertEqual(linux_metrics(8), {})
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -69,6 +88,11 @@ class TestWorker(unittest.TestCase):
         self.assertEqual(output["cpu_count"], os.cpu_count())
         self.assertEqual(output["memory_mb"], heartbeat[2]["memory_mb"])
         self.assertGreaterEqual(output["memory_mb"], 0)
+        for field, limit in [("cpu_pct", 100), ("available_mb", output["memory_mb"])]:
+            if field in heartbeat[2]:
+                self.assertEqual(heartbeat[2][field], output[field])
+                self.assertIs(type(output[field]), int)
+                self.assertTrue(0 <= output[field] <= limit)
 
     def test_idle(self):
         self.invoke([(200, {"ok": True, "job": None})])
