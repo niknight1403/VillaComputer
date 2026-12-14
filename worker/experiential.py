@@ -9,6 +9,11 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+if __package__:
+    from .route_metrics import RouteMetrics
+else:
+    from route_metrics import RouteMetrics
+
 BASE_URL = "https://api.experientiallabs.ai/v1"
 HOST = urlsplit(BASE_URL).hostname
 CREDIT_MODEL = "gpt-6.3-astra"
@@ -64,6 +69,8 @@ class ExperientialGateway:
         self.catalog_until = 0
         self.halted = False
         self.allow_credits = os.environ.get("VC_EXPLABS_ALLOW_CREDITS") == "1"
+        self.adaptive_free = os.environ.get("VC_EXPLABS_ADAPTIVE_FREE") == "1"
+        self.route_metrics = RouteMetrics()
 
     def request(self, method, path, body=None, stream=False, on_delta=None):
         # Fixed origin, default verified TLS, no redirect or proxy handling.
@@ -183,7 +190,10 @@ class ExperientialGateway:
         return {"provider": "experiential", "catalog_verified": True,
                 "free_models": sorted(catalog), "eligible_chat_models":
                 [m for m in self.models if m in catalog],
-                "quota": quota, "inference_verified": False}
+                "quota": quota, "inference_verified": False,
+                "adaptive_free_enabled": self.adaptive_free,
+                "local_route_metrics": self.route_metrics.snapshot(),
+                "metrics_scope": "this_process_only"}
 
     def credit_route(self):
         """Read the account's active platform deployment; never choose BYOK."""
@@ -233,10 +243,14 @@ class ExperientialGateway:
             candidates = [m for m in order if m in catalog and
                           self.cooldown.get(m, 0) <= time.monotonic() and
                           (tools is None or catalog[m].get("supports_tools") is True)]
+            # Explicit model requests retain their original preference.
+            # Only already eligible, zero-price candidates may be reordered.
+            if self.adaptive_free and model is None:
+                candidates = self.route_metrics.rank(candidates, stream, tools is not None)
         if not candidates:
             raise GatewayError("NO_VERIFIED_FREE_ROUTE")
         last = None
-        for route in candidates[:2]:
+        for attempt, route in enumerate(candidates[:2], start=1):
             body = {"model": route, "messages": messages, "max_tokens": max_tokens}
             if credits:
                 body["gateway"] = {
@@ -248,9 +262,12 @@ class ExperientialGateway:
                 body["stream_options"] = {"include_usage": True}
             if tools is not None:
                 body["tools"] = tools
+            started = time.monotonic()
             try:
                 reply = self.request("POST", "/v1/chat/completions", body, stream, on_delta)
             except GatewayError as error:
+                self.route_metrics.record(route, stream, tools is not None,
+                                          time.monotonic() - started, False)
                 last = error
                 if credits:
                     raise  # no retries or free/paid model substitutions on this lane
@@ -272,20 +289,32 @@ class ExperientialGateway:
                 if not isinstance(calls, list) or (not isinstance(text, str) and not calls):
                     raise TypeError
             except (KeyError, IndexError, TypeError, AttributeError):
+                self.route_metrics.record(route, stream, tools is not None,
+                                          time.monotonic() - started, False)
                 raise GatewayError("EXPLABS_INVALID_COMPLETION") from None
             usage = reply.get("usage")
             cost = usage.get("cost") if isinstance(usage, dict) else None
             if (not isinstance(usage, dict) or type(cost) not in (int, float)
                     or not math.isfinite(cost) or cost < 0):
                 self.halted = True
+                self.route_metrics.record(route, stream, tools is not None,
+                                          time.monotonic() - started, False)
                 raise GatewayError("EXPLABS_COST_UNVERIFIED")
             if credits and usage.get("is_byok") is not False:
                 self.halted = True
+                self.route_metrics.record(route, stream, tools is not None,
+                                          time.monotonic() - started, False)
                 raise GatewayError("PLATFORM_CREDIT_USAGE_UNVERIFIED")
             if (not credits and cost != 0) or usage.get("is_byok") is True:
                 self.halted = True
+                self.route_metrics.record(route, stream, tools is not None,
+                                          time.monotonic() - started, False)
                 raise GatewayError("EXPLABS_UNEXPECTED_COST")
+            elapsed = max(0.0, time.monotonic() - started)
             result = {"provider": "experiential", "model": route,
+                      "performance": {"request_duration_ms": round(elapsed * 1000),
+                                      "gateway_attempts": attempt,
+                                      "adaptive_free_enabled": self.adaptive_free and not credits and model is None},
                       "content": text, "tool_calls": calls,
                       "finish_reason": choice.get("finish_reason"),
                       "reported_cost_usd": cost,
@@ -294,7 +323,9 @@ class ExperientialGateway:
                       "usage": {k: usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
                                 if isinstance(usage, dict) and type(usage.get(k)) is int}}
             if len(json.dumps(result).encode()) > 12000:
+                self.route_metrics.record(route, stream, tools is not None, elapsed, False)
                 raise GatewayError("EXPLABS_RESULT_TOO_LARGE")
+            self.route_metrics.record(route, stream, tools is not None, elapsed, True)
             return result
         raise last or GatewayError("NO_VERIFIED_FREE_ROUTE")
 
