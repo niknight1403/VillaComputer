@@ -91,3 +91,11 @@ Sie ist kein Entzug des gemeinsamen Worker-Schlüssels.
 
 Nach erfolgreichem Android-Build steht die Debug-APK im jeweiligen
 GitHub-Actions-Lauf sieben Tage als Artefakt VillaComputer-debug bereit.
+
+## Mobile Web-App
+
+`pnpm install --frozen-lockfile`, `pnpm build`, `pnpm start`.
+
+Bei einer HTTPS-Bereitstellung kann die Oberfläche über ein unterstütztes Browsermenü zum Startbildschirm hinzugefügt werden. Manifest, Standalone-Anzeige und PNG-Icons sind integriert. Der Installationsbutton erscheint nur, wenn der Browser einen nativen Installationsdialog anbietet. Kein Offline-Cache und keine native APK innerhalb der Web-App; die Oberfläche dokumentiert den Quellcode-Audit, nicht live verbundene Compute-Dienste.
+
+Die GitHub Actions Mobile UI verification prüft den Produktionsbuild, TypeScript, fünf Bildschirmgrößen sowie Manifest und PNG-Icons.
