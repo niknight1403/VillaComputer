@@ -203,6 +203,7 @@ fun VillaComputerAppRoot(
                         runners = ui.state.ephemeralRunners,
                         onHandoffCheckpoint = { cid, target -> vm.handoffCheckpoint(cid, target) },
                     )
+                    SubModule.AUTOPILOT -> AutopilotScreen(vm = vm, ui = ui)
                     SubModule.SETTINGS -> SettingsScreen(
                         ui = ui,
                         onUpdateSettings = { fn -> vm.updateSettings(fn) },

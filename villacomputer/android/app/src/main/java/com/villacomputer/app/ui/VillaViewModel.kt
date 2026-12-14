@@ -31,6 +31,7 @@ enum class SubModule(val title: String, val subtitle: String) {
     RUNNERS("Ephemeral-Runner", "Colab, Kaggle, Lightning AI, HF ZeroGPU"),
     TUNNELS("Worker & Tunnel", "SSH, WireGuard & mTLS-Verbindungen"),
     CHECKPOINTS("Checkpoints & Eval", "Modell-Snapshots & Benchmark-Status"),
+    AUTOPILOT("Autopilot", "Quantum Infinity · Audit & Freigaben"),
     SETTINGS("Einstellungen", "Themes, Intervalle, Auth & Sync-Queue"),
 }
 
@@ -306,6 +307,22 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             workerRefresh?.cancel()
             refreshWorkers()
         }
+    }
+
+    // Never queue an optimization change for offline replay. The API remains
+    // authoritative for permissions, report hashes and compare-and-set revisions.
+    suspend fun <T> autopilotRequest(block: suspend (String, String) -> T): T {
+        val ui = _uiState.value
+        check(ui.isOnline && ui.user?.role == "admin") { "Live-Administratoranmeldung erforderlich." }
+        val token = checkNotNull(repo.loadToken()) { "Anmeldung erforderlich." }
+        val base = ui.settings.baseUrl
+        val result = block(base, token)
+        val current = _uiState.value
+        check(token == repo.loadToken() && current.settings.baseUrl == base &&
+            current.user?.id == ui.user?.id && current.user?.role == "admin") {
+            "Sitzung oder Backend gewechselt. Bitte neu laden."
+        }
+        return result
     }
 
     fun queueDiagnostics() {
