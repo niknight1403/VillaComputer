@@ -204,47 +204,30 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    OutlinedButton(
-                        enabled = !ui.isCheckingBackend,
-                        onClick = {
-                            val requested = apiUrlInput.trim().ifBlank { settings.baseUrl }
-                            onUpdateSettings {
-                                it.copy(
-                                    baseUrl = requested,
-                                    deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
-                                )
-                            }
-                            onTestHealth(requested)
-                        },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                    ) {
-                        Icon(Icons.Rounded.Verified, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Prüfen & Speichern", fontSize = 12.sp)
-                    }
-                    Button(
-                        onClick = {
-                            onUpdateSettings {
-                                it.copy(
-                                    baseUrl = apiUrlInput.trim().ifBlank { it.baseUrl },
-                                    deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
-                                )
-                            }
-                            onFlushSync()
-                        },
-                        modifier = Modifier.weight(1f).height(44.dp),
-                    ) {
-                        Icon(Icons.Rounded.Sync, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Jetzt syncen", fontSize = 12.sp)
-                    }
-                }
+                ConnectionActions(
+                    checking = ui.isCheckingBackend,
+                    message = ui.backendCheckMessage.takeIf { apiUrlInput.trim() == settings.baseUrl },
+                    onCheck = {
+                        val requested = apiUrlInput.trim().ifBlank { settings.baseUrl }
+                        onUpdateSettings {
+                            it.copy(
+                                baseUrl = requested,
+                                deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
+                            )
+                        }
+                        onTestHealth(requested)
+                    },
+                    onSync = {
+                        onUpdateSettings {
+                            it.copy(
+                                baseUrl = apiUrlInput.trim().ifBlank { it.baseUrl },
+                                deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
+                            )
+                        }
+                        onFlushSync()
+                    },
+                )
                 Spacer(Modifier.height(10.dp))
-                if (apiUrlInput.trim() == settings.baseUrl) {
-                    val checkMessage = if (ui.isCheckingBackend) "Server wird geprüft …" else ui.backendCheckMessage
-                    checkMessage?.let { Text(it, color = vc.mutedText, fontSize = 13.sp) }
-                }
                 DetailRow("Letzter SQLite-Snapshot", formatRelativeDe(ui.dbStats.lastSyncEpochSec))
                 DetailRow("Gecachte Nodes / Jobs", "${ui.dbStats.cachedNodeCount} / ${ui.dbStats.cachedJobCount}")
                 DetailRow("Offene Sync-Warteschlange", "${ui.pendingSyncItems.size} Aktion(en)")
