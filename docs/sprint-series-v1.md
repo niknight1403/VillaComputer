@@ -254,5 +254,17 @@ sichtbare Fehlermeldung und kontrolliert nach einem App-Neustart, dass die
 vorherige HTTPS-Konfiguration erhalten blieb. XML und Screenshot belegen
 den Zustand. Kein Produktivserver und kein physisches Gerät werden benutzt.
 
+Nachweis 017: [PR #38](https://github.com/niknight1403/VillaComputer/pull/38),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49381987222).
+Das separat gehashte Emulator-Artefakt belegt die sichtbare Ablehnung und
+die unveränderte gespeicherte Adresse nach Neustart.
+
+## 018 – Offline-Synchronisierung ohne Anmeldung prüfen
+
+Der frische Emulator tippt in den Einstellungen auf „Jetzt synchronisieren“.
+Ohne Anmeldung muss die App den Grund anzeigen und die lokale
+Sync-Warteschlange leer lassen. Der Test bleibt im Flugmodus; er nimmt
+keine Anmeldung vor und prüft keinen produktiven Sync-Lauf.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

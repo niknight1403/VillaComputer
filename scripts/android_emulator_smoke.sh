@@ -138,6 +138,7 @@ pathlib.Path(path).write_text(json.dumps({
     "api_level": 34, "architecture": "x86_64", "fresh_install": True,
     "dashboard_visible_offline": True, "app_crash_detected": False,
     "http_address_rejected_inline_offline": True, "saved_address_unchanged_after_restart": True,
+    "guest_sync_requires_login": True, "guest_sync_queue_empty": True,
     "backend_or_login_tested": False, "physical_device": False,
     "upgrade_tested": False, "release_eligible": False,
 }, indent=2) + "\n")
