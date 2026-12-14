@@ -1,0 +1,43 @@
+name: Mobile UI verification
+on:
+  pull_request:
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'tests/mobile-smoke.cjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/mobile-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm build
+      - name: Install isolated browser test dependency
+        run: |
+          npm install --prefix "$RUNNER_TEMP/vc-smoke" --no-save playwright@1.56.1
+          "$RUNNER_TEMP/vc-smoke/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Test production build on five viewport sizes
+        run: |
+          pnpm start > "$RUNNER_TEMP/vc-next.log" 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000 > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:3000 > /dev/null
+          NODE_PATH="$RUNNER_TEMP/vc-smoke/node_modules" node tests/mobile-smoke.cjs
