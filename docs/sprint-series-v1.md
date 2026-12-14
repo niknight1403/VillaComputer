@@ -28,10 +28,28 @@ die Prüfsumme werden als Artefakt abgelegt. Das Paket enthält weder Datenbank
 noch Worker, Zugangsdaten oder Software-Updates für Endgeräte. Die Quelle ist
 eine explizite Liste von Git-Blobs aus dem Commit, nicht der lokale Arbeitsbaum.
 
+Nachweis 002: [PR #19](https://github.com/niknight1403/VillaComputer/pull/19),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49292015349).
+Das Main-Artefakt wurde separat heruntergeladen; beide Prüfsummen und alle
+15 Paketdateien wurden unabhängig gegen Git kontrolliert.
+
+## 003 – Offline-Prüfung vor dem Entpacken
+
+Eine heruntergeladene Site lässt sich ohne Netzwerk lesen und prüfen. Das
+Werkzeug benötigt die erwartete volle Commit-ID und SHA-256 aus einer
+vertrauenswürdigen, getrennt erhaltenen Quelle:
+
+    python3 -B -m scripts.verify_backend_bundle VillaComputer-site.zip --sha256 <SHA-256> --revision <Commit-ID>
+
+Das Werkzeug prüft Integrität, Manifest und Dateiliste, dekomprimiert nicht
+und installiert nichts. Es ersetzt keine Signatur und bestätigt weder
+Hosting-Konfiguration noch Live-Betrieb. Dieselbe Prüfung läuft vor dem
+Entpacken in der CI.
+
 ## Nächster Kandidat
 
-003: Einen Rollout-Prüfschritt für die angebotene Site und die tatsächlich
-angezeigte App-Kompatibilität ausarbeiten, ohne das Produktionssystem zu schreiben.
+004: Verständliche App-Kompatibilitätsanzeige für veraltete Backend-Versionen,
+ohne Zugangsdaten zu übertragen oder den Live-Server zu ändern.
 
 Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
 und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.
