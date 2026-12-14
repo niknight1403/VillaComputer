@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,8 @@ else:
     from worker import Worker, linux_metrics
 
 KEY = token_hex(24)
+CODE = token_hex(32)
+DEVICE_KEY = token_hex(32)
 JOB = {"id": 13, "kind": "diagnostics", "lease": token_hex(16)}
 
 
@@ -63,15 +66,51 @@ class TestWorker(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
 
-    def invoke(self, replies, expected=0):
+    def invoke(self, replies, expected=0, mode="--once", key_file=None):
         self.server.replies = list(replies)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("VC_")}
+        env.update(VC_BASE_URL=self.url, VC_WORKER_ID="node-1")
+        if key_file:
+            env["VC_KEY_FILE"] = str(key_file)
+        else:
+            env["VC_WORKER_KEY"] = KEY
+        if mode == "--enroll":
+            env["VC_ENROLL_CODE"] = CODE
         result = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("worker.py")), "--once"],
-            env=dict(os.environ, VC_BASE_URL=self.url, VC_WORKER_ID="node-1",
-                     VC_WORKER_KEY=KEY), timeout=5, capture_output=True, text=True)
-        self.assertNotIn(KEY, result.stdout + result.stderr)
+            [sys.executable, str(Path(__file__).with_name("worker.py")), mode],
+            env=env, timeout=5, capture_output=True, text=True)
+        for secret in (KEY, CODE, DEVICE_KEY):
+            self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result
+
+    @unittest.skipUnless(os.name == "posix", "POSIX key files")
+    def test_enrollment_then_poll(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "key"
+            self.invoke([(201, {"ok": True, "key": DEVICE_KEY})],
+                        mode="--enroll", key_file=path)
+            self.assertEqual(self.server.requests, [
+                ("/api/v1/compute/enroll", "Bearer " + CODE, {"worker": "node-1"})])
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.read_text().strip(), DEVICE_KEY)
+            self.invoke([(200, {"ok": True, "job": None})], key_file=path)
+            self.assertEqual(self.server.requests[-1][1], "Bearer " + DEVICE_KEY)
+            self.invoke([], expected=1, mode="--enroll", key_file=path)
+            self.assertEqual(path.read_text().strip(), DEVICE_KEY)
+            path.chmod(0o644)
+            self.invoke([], expected=2, key_file=path)
+            self.assertEqual(len(self.server.requests), 2)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX key files")
+    def test_enrollment_rejection(self):
+        self.invoke([], expected=2, mode="--enroll")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "key"
+            for response in [(401, {"error": CODE}), (201, {"ok": True, "key": "bad"}),
+                             (200, {"ok": True, "key": DEVICE_KEY})]:
+                self.invoke([response], expected=1, mode="--enroll", key_file=path)
+                self.assertFalse(path.exists())
 
     def test_roundtrip(self):
         self.invoke([(200, {"ok": True, "job": JOB}), (200, {"ok": True})])

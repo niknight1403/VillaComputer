@@ -15,7 +15,7 @@ import time
 root = Path(__file__).resolve().parents[1]
 
 
-def run(directory):
+def run(directory, shared):
     site = Path(directory) / 'site'
     shutil.copytree(root / 'villacomputer/backend/site', site, ignore=shutil.ignore_patterns('data'))
     with socket.socket() as sock:
@@ -24,7 +24,7 @@ def run(directory):
     key = secrets.token_hex(32)
     bootstrap = secrets.token_hex(32)
     server = subprocess.Popen(['php', '-S', address, 'api.php'], cwd=site,
-                              env=dict(os.environ, VC_DATA_DIR=str(site / "data"), VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_WORKER_KEY=key))
+                              env=dict(os.environ, VC_DATA_DIR=str(site / "data"), VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_WORKER_KEY=key if shared else ""))
 
     def call(path, body=None, token='', expected=200):
         conn = http.client.HTTPConnection(address, timeout=5)
@@ -35,7 +35,7 @@ def run(directory):
             headers['X-VC-Bootstrap-Token'] = bootstrap
         try:
             route = '/api/v1/' + path
-            if path in ('compute/jobs', 'compute/status', 'compute/intake', 'auth/login'):
+            if path in ('compute/jobs', 'compute/status', 'compute/intake', 'compute/invite', 'compute/revoke', 'auth/login'):
                 route = '/api.php?route=' + route.replace('/', '%2F')
             conn.request('GET' if body is None else 'POST', route,
                          None if body is None else json.dumps(body), headers)
@@ -54,12 +54,70 @@ def run(directory):
                 time.sleep(.05)
         else:
             raise RuntimeError('PHP did not start')
-        assert health['capabilities']['compute_workers'] == 'OFFLINE'
+        assert health['capabilities']['compute_workers'] == ('OFFLINE' if shared else 'NOT_CONFIGURED')
         credentials = dict(username='operator', password=secrets.token_hex(24))
         call('auth/bootstrap', credentials, expected=201)
         call('auth/bootstrap', credentials, expected=409)
         token = call('auth/login', dict(credentials, device_id='android'))['token']
         call('compute/status', expected=401)
+        identity = dict(worker='paired')
+        pulse = dict(identity, cpu_count=2, memory_mb=1024)
+        call('compute/invite', identity, expected=401)
+        expired = call('compute/invite', identity, token, 201)['code']
+        with sqlite3.connect(site / 'data/app.db') as db:
+            db.execute("UPDATE vc_access SET expires_at=0 WHERE worker='paired'")
+        call('compute/enroll', identity, expired, 401)
+        code = call('compute/invite', identity, token, 201)['code']
+        call('compute/enroll', dict(worker='other'), code, 401)
+        if shared:
+            call('compute/heartbeat', pulse, key, 401)
+        keyfile = Path(directory) / 'device.key'
+        env = dict(os.environ, VC_BASE_URL='http://' + address, VC_WORKER_ID='paired',
+                   VC_KEY_FILE=str(keyfile))
+        env.pop('VC_WORKER_KEY', None)
+        env.pop('VC_ENROLL_CODE', None)
+        cli = [sys.executable, root / 'worker/worker.py']
+        result = subprocess.run(cli + ['--enroll'], env=dict(env, VC_ENROLL_CODE=code),
+                                capture_output=True, check=True, timeout=15)
+        secret = keyfile.read_text().strip()
+        assert len(secret) == 64 and keyfile.stat().st_mode & 0o777 == 0o600
+        for value in (code, secret):
+            assert value.encode() not in result.stdout + result.stderr
+        call('compute/enroll', identity, code, 401)
+        call('compute/heartbeat', dict(pulse, worker='other'), secret, 401)
+        call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        subprocess.run(cli + ['--once'], check=True, env=env, timeout=15)
+        status = call('compute/status', token=token)
+        assert status['workers'][0]['access'] == 'individual'
+        assert status['jobs'][0]['status'] == 'completed'
+        assert call('health')['capabilities']['compute_workers'] == 'ONLINE'
+        with sqlite3.connect(site / 'data/app.db') as db:
+            dump = '\n'.join(db.iterdump())
+        for value in (code, secret):
+            assert value not in dump and value not in json.dumps(status)
+        replacement = call('compute/invite', identity, token, 201)['code']
+        call('compute/heartbeat', pulse, secret, 401)
+        rotated = call('compute/enroll', identity, replacement, 201)['key']
+        job = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        claim = call('compute/heartbeat', pulse, rotated)['job']
+        assert claim['id'] == job['id']
+        call('compute/revoke', identity, token)
+        late = dict(identity, id=claim['id'], lease=claim['lease'], output='late')
+        call('compute/result', late, rotated, 401)
+        assert call('compute/status', token=token)['jobs'][0]['status'] == 'queued'
+        fresh = call('compute/invite', identity, token, 201)['code']
+        final_key = call('compute/enroll', identity, fresh, 201)['key']
+        call('compute/result', late, final_key, 409)
+        retry = call('compute/heartbeat', pulse, final_key)['job']
+        assert retry['id'] == claim['id'] and retry['lease'] != claim['lease']
+        call('compute/result', dict(late, lease=retry['lease'], output='retried'), final_key)
+        call('compute/revoke', identity, token)
+        call('compute/heartbeat', pulse, rotated, 401)
+        assert call('compute/status', token=token)['workers'][0]['access'] == 'revoked'
+        if not shared:
+            assert call('health')['capabilities']['compute_workers'] == 'NOT_CONFIGURED'
+            return
+        call('compute/heartbeat', pulse, key, 401)
         call('compute/heartbeat', {}, token, 401)
         call('compute/jobs', {'kind': 'shell'}, token, 422)
         call('jobs', dict(id='general'), token, 201)
@@ -119,5 +177,6 @@ def run(directory):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory() as directory:
-        run(directory)
+    for shared in (False, True):
+        with tempfile.TemporaryDirectory() as directory:
+            run(directory, shared)

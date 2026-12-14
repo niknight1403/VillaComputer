@@ -89,7 +89,7 @@ function vc_handle_request(): never {
 
     vc_compute($pdo, $path, $method);
     if ($path === '/api/v1/health' && $method === 'GET') {
-        $configured = vc_worker_key() !== '';
+        $configured = vc_compute_configured($pdo);
         $online = $configured && vc_compute_online($pdo) > 0;
         json_out([
             'ok' => true,

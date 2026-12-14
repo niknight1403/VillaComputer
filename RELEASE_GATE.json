@@ -29,7 +29,7 @@
     {
       "id": "live-worker-acceptance",
       "status": "BLOCKED",
-      "reason": "No authorized worker connected; zero real heartbeat evidence."
+      "reason": "Local Python worker registration and diagnostics tested. No production worker verified."
     },
     {
       "id": "live-llm-inference",

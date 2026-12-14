@@ -34,24 +34,50 @@ und die Übernahme eines abgelaufenen Auftrags. Die Datenbank wird danach gelös
    Pfad /site für villacomputer/backend/site verwenden. Die Vorlage erwartet
    PHP-FPM auf 127.0.0.1:9000 und einen vorgeschalteten HTTPS-Endpunkt.
    Den Datenordner nur für den PHP-Prozess beschreibbar machen.
-2. Zwei getrennte Zufallswerte mit jeweils 32 Zufallsbytes als Hex erzeugen.
-   VC_WORKER_KEY im PHP-FPM-Pool und auf vertrauenswürdigen Workern hinterlegen.
+2. Für den Admin-Bootstrap 32 sichere Zufallsbytes als Hex erzeugen.
    VC_ADMIN_BOOTSTRAP_TOKEN nur für die Ersteinrichtung an PHP-FPM übergeben.
    Keine Schlüssel in App, Git oder Logs speichern.
 3. Bei leerer Nutzerverwaltung einmalig POST /api/v1/auth/bootstrap mit
    dem Header X-VC-Bootstrap-Token und einem JSON-Objekt mit username und
    password (mindestens 12 Zeichen) senden. Anschließend den Bootstrap-Wert
    entfernen und PHP-FPM neu laden. Bestehende Konten vorher separat prüfen.
-4. Auf dem Rechner VC_BASE_URL als HTTPS-Ursprung ohne Pfad und VC_WORKER_ID
-   als eindeutigen Namen setzen. Mit python3 worker/worker.py starten.
-   Alle Rechner mit gemeinsamem Schlüssel gehören zur selben Vertrauensgruppe.
-   Bei Verlust den Schlüssel auf Server und allen Workern wechseln.
+4. Im Android-Dashboard als Admin für jeden Rechner einen eigenen Einmalcode
+   erstellen. Auf dem Rechner den Worker mit derselben ID anmelden.
 5. In Android dieselbe Serveradresse wählen, als Admin anmelden, Diagnose
    anfordern und das Dashboard aktualisieren. Ohne laufenden Worker bleiben
    Aufträge in der Warteschlange.
 
 Der allgemeine Synchronisationsdienst, KI-Inferenz und die Steuerung beliebiger
 Prozesse bleiben deaktiviert. Ein grüner Testlauf bestätigt keine Live-Bereitstellung.
+
+### Rechner mit Einmalcode verbinden
+
+Auf Linux oder macOS im Projektstamm den HTTPS-Ursprung des eigenen Servers
+als VC_BASE_URL exportieren. Die folgenden Befehle verwenden die ID pc-01.
+
+```sh
+export VC_WORKER_ID=pc-01
+export VC_KEY_FILE="$HOME/.villacomputer/$VC_WORKER_ID.key"
+mkdir -p -m 700 "$HOME/.villacomputer"
+python3 worker/worker.py --enroll
+python3 worker/worker.py --once
+python3 worker/worker.py
+```
+
+Den zehn Minuten gültigen Code bei der verdeckten Eingabe eingeben. Der Worker
+schreibt den Geräteschlüssel in eine neue private Datei mit Modus 0600.
+Bei Neustarts genügt der letzte Befehl mit denselben drei Umgebungsvariablen.
+Für einen Schlüsselwechsel zuerst den alten Worker stoppen, eine neue Einladung
+erstellen und einen neuen Dateinamen wählen. Der alte Schlüssel verliert schon
+bei Ausstellung der Einladung seine Gültigkeit. Ein Widerruf sperrt die ID
+auch für den gemeinsamen Schlüssel. Eine erneute Einladung gibt sie wieder frei,
+sobald der neue Code eingelöst wurde.
+
+Bestehende Rechner mit VC_WORKER_KEY können weiterarbeiten, solange ihre IDs
+keine eigene Einladung erhalten haben. Wer diesen gemeinsamen Schlüssel besitzt,
+kann weiterhin neue IDs verwenden. Nach Umstellung aller Rechner VC_WORKER_KEY
+aus der Serverkonfiguration entfernen und PHP-FPM neu laden. Neue Installationen
+benötigen keinen gemeinsamen Schlüssel.
 
 ### Auftragsannahme steuern
 

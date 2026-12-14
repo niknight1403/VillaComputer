@@ -314,14 +314,19 @@ data class LocalDbStats(
 @Serializable
 data class WorkerHeartbeat(
     val worker: String,
-    @SerialName("last_seen") val lastSeen: Long,
-    @SerialName("cpu_count") val cpuCount: Int,
-    @SerialName("memory_mb") val memoryMb: Long,
+    @SerialName("last_seen") val lastSeen: Long = 0L,
+    @SerialName("cpu_count") val cpuCount: Int = 0,
+    @SerialName("memory_mb") val memoryMb: Long = 0L,
+    val access: String? = null,
     val paused: Boolean? = null,
     @SerialName("cpu_pct") val cpuPct: Int? = null,
     @SerialName("available_mb") val availableMb: Long? = null,
 ) {
+    val acceptsJobs: Boolean
+        get() = access == null || access == "shared" || access == "individual"
+
     fun usageLabel(nowSec: Long): String? {
+        if (!acceptsJobs) return null
         if (lastSeen <= 0L || nowSec - lastSeen !in 0L..59L) return null
         return listOfNotNull(
             cpuPct?.takeIf { it in 0..100 }?.let { "CPU $it %" },

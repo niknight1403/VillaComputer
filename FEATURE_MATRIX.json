@@ -25,7 +25,7 @@
     {
       "id": "real-worker-enrollment-and-heartbeat",
       "status": "PARTIAL",
-      "evidence": "Shared key and heartbeat tested locally. No per-device enrollment."
+      "evidence": "One-time enrollment, key rotation, revocation and heartbeat tested locally. Production pairing pending."
     },
     {
       "id": "real-job-scheduler-and-process-control",

@@ -10,6 +10,8 @@ import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import android.os.SystemClock
 import kotlinx.coroutines.delay
@@ -38,7 +40,12 @@ fun DashboardScreen(
     onRefresh: () -> Unit,
     onDiagnostics: () -> Unit,
     onIntake: (String, Boolean) -> Unit,
+    onAccess: suspend (String, Boolean) -> String?,
 ) {
+    val access = remember(ui.user?.id, ui.user?.role) { mutableStateOf<AccessRequest?>(null) }
+    access.value?.let { request ->
+        WorkerAccessDialog(request, onAccess) { access.value = null }
+    }
     val vc = LocalVillaColors.current
     val summary = ui.state.summary
     val activeJobs = ui.state.jobs.filter { it.status == "LÄUFT" || it.status == "PAUSIERT" }.take(3)
@@ -89,7 +96,7 @@ fun DashboardScreen(
         }
 
         item {
-            WorkerPanel(ui, onRefresh, onDiagnostics, onIntake) { onOpenSubModule(SubModule.SETTINGS) }
+            WorkerPanel(ui, onRefresh, onDiagnostics, onIntake, { access.value = it }) { onOpenSubModule(SubModule.SETTINGS) }
         }
 
         // Only display cluster health if the separate cluster API reports actual nodes.
@@ -313,6 +320,7 @@ private fun WorkerPanel(
     onRefresh: () -> Unit,
     onDiagnostics: () -> Unit,
     onIntake: (String, Boolean) -> Unit,
+    onAccess: (AccessRequest) -> Unit,
     onAccount: () -> Unit,
 ) {
     val vc = LocalVillaColors.current
@@ -334,6 +342,7 @@ private fun WorkerPanel(
             status == null -> Text("Warte auf den ersten Worker-Status …")
             else -> {
                 Text("Stand ${formatClockDe(status.serverTime)}", color = vc.mutedText, fontSize = 12.sp)
+                TextButton(onClick = { onAccess(AccessRequest()) }) { Text("Rechner einladen") }
                 if (status.workers.isEmpty()) Text("Noch kein Rechner verbunden. Aufträge bleiben in der Warteschlange.")
                 // Anchor to the server clock. Readings expire even when polling is disabled.
                 val received = ui.workerReceivedMs
@@ -348,6 +357,25 @@ private fun WorkerPanel(
                 status.workers.forEach { node ->
                     Spacer(Modifier.height(8.dp))
                     Text(node.worker, fontWeight = FontWeight.SemiBold)
+                    val accessLabel = when (node.access) {
+                        "shared" -> "Gemeinsamer Zugang"
+                        "individual" -> "Eigener Zugang"
+                        "invited" -> "Einladung ausstehend"
+                        "revoked" -> "Zugang widerrufen"
+                        else -> null
+                    }
+                    if (accessLabel != null) {
+                        Text(accessLabel, fontSize = 13.sp)
+                        Row {
+                            TextButton(onClick = { onAccess(AccessRequest(node.worker)) }) { Text("Neu einladen") }
+                            if (node.access != "revoked") {
+                                TextButton(onClick = { onAccess(AccessRequest(node.worker, revoke = true)) }) {
+                                    Text("Widerrufen", color = vc.red)
+                                }
+                            }
+                        }
+                    }
+                    if (!node.acceptsJobs || node.lastSeen <= 0L) return@forEach
                     OutlinedButton(
                         onClick = { node.paused?.let { onIntake(node.worker, !it) } },
                         enabled = node.paused != null && ui.updatingWorker == null,

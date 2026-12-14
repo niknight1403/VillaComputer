@@ -128,9 +128,32 @@ object ApiClient {
         return json.decodeFromString(raw)
     }
 
+    private val workerJson = Json(json) { coerceInputValues = true }
+
+    internal fun accessBody(worker: String): String {
+        require(worker.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")))
+        return buildJsonObject { put("worker", worker) }.toString()
+    }
+
+    @kotlinx.serialization.Serializable
+    private class Invitation(val ok: Boolean, val code: String)
+
+    internal fun invitationCode(body: String): String {
+        val invite = json.decodeFromString<Invitation>(body)
+        check(invite.ok && invite.code.matches(Regex("[a-f0-9]{64}")))
+        return invite.code
+    }
+
+    suspend fun inviteWorker(base: String, token: String, worker: String): String =
+        invitationCode(postJson(base, "/api/v1/compute/invite", accessBody(worker), token))
+
+    suspend fun revokeWorker(base: String, token: String, worker: String) {
+        check(postMutation(base, token, "/api/v1/compute/revoke", accessBody(worker)).ok)
+    }
+
     suspend fun workerStatus(baseUrl: String, token: String): WorkerStatus {
         val raw = get(baseUrl, "/api/v1/compute/status", token)
-        return json.decodeFromString<WorkerStatus>(raw).also {
+        return workerJson.decodeFromString<WorkerStatus>(raw).also {
             check(it.ok) { "Worker-Status nicht verfügbar." }
         }
     }

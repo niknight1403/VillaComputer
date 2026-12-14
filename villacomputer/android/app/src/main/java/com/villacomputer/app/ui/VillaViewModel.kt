@@ -259,11 +259,34 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // The calling dialog owns the invitation. Never put its code in UI state or storage.
+    suspend fun changeWorkerAccess(worker: String, revoke: Boolean): String? {
+        val ui = _uiState.value
+        check(ui.user?.role == "admin" && ui.isOnline)
+        val token = checkNotNull(repo.loadToken())
+        try {
+            val code = if (revoke) {
+                ApiClient.revokeWorker(ui.settings.baseUrl, token, worker)
+                null
+            } else {
+                ApiClient.inviteWorker(ui.settings.baseUrl, token, worker)
+            }
+            check(token == repo.loadToken() && _uiState.value.user?.role == "admin")
+            if (revoke) _uiState.update { it.copy(bannerMessage = "Zugang für $worker widerrufen.") }
+            return code
+        } finally {
+            if (token == repo.loadToken()) {
+                workerRefresh?.cancel()
+                refreshWorkers()
+            }
+        }
+    }
+
     fun setIntake(worker: String, paused: Boolean) {
         val ui = _uiState.value
         if (ui.user?.role != "admin" || !ui.isOnline || ui.updatingWorker != null) return
         val node = ui.workerStatus?.workers?.firstOrNull { it.worker == worker } ?: return
-        if (node.paused == null || node.paused == paused) return
+        if (!node.acceptsJobs || node.paused == null || node.paused == paused) return
         val token = repo.loadToken() ?: return
         _uiState.update { it.copy(updatingWorker = worker) }
         viewModelScope.launch {

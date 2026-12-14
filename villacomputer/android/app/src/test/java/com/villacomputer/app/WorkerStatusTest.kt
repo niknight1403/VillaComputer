@@ -39,6 +39,30 @@ class WorkerStatusTest {
     }
 
     @Test
+    fun accessRequestsAndInvitationResponsesAreValidated() {
+        assertEquals("""{"worker":"pc-1"}""", ApiClient.accessBody("pc-1"))
+        assertTrue(runCatching { ApiClient.accessBody("invalid id") }.isFailure)
+        val code = "ab09".repeat(16)
+        assertEquals(code, ApiClient.invitationCode("""{"ok":true,"code":"$code","expires_in":600}"""))
+        assertTrue(runCatching { ApiClient.invitationCode("""{"ok":false,"code":"$code"}""") }.isFailure)
+        for (invalid in listOf("", code.dropLast(1), code + "a", code.uppercase(), "x".repeat(64))) {
+            assertTrue(runCatching { ApiClient.invitationCode("""{"ok":true,"code":"$invalid"}""") }.isFailure)
+        }
+    }
+
+    @Test
+    fun pendingAndRevokedWorkersHaveNoControlsOrReadings() {
+        for (access in listOf("invited", "revoked")) {
+            val node = json.decodeFromString<WorkerHeartbeat>("""{"worker":"pc","access":"$access"}""")
+            assertFalse(node.acceptsJobs)
+            assertNull(node.copy(lastSeen = 500, cpuPct = 75).usageLabel(505))
+            assertTrue(node.copy(access = "individual").acceptsJobs)
+            assertTrue(node.copy(access = "shared").acceptsJobs)
+            assertTrue(node.copy(access = null).acceptsJobs)
+        }
+    }
+
+    @Test
     fun adminWithoutEmailCanReadState() {
         val state = json.decodeFromString<VillaStateResponse>(
             """{"ok":true,"user":{"id":1,"email":null,"role":"admin"}}"""

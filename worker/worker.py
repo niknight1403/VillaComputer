@@ -1,12 +1,15 @@
 """VillaComputer diagnostics worker. Python 3.10+, standard library only."""
 import argparse
+import getpass
 import http.client
 import ipaddress
 import json
 import os
 import re
+import stat
 import sys
 import time
+import warnings
 from urllib.parse import urlsplit
 
 
@@ -24,6 +27,27 @@ def parse_origin(value):
         if not ipaddress.ip_address(url.hostname).is_loopback:
             raise ValueError("HTTP requires loopback")
     return url
+
+
+def read_key(path):
+    if os.name != "posix":
+        raise ValueError("VC_KEY_FILE requires POSIX file permissions")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077):
+            raise ValueError("VC_KEY_FILE must be private")
+        return stream.read(258).decode("ascii").removesuffix("\n")
+
+
+def enrollment_code():
+    if "VC_ENROLL_CODE" in os.environ:
+        return os.environ["VC_ENROLL_CODE"]
+    with warnings.catch_warnings():
+        # Refuse the fallback to an echoed prompt when no secure TTY exists.
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        return getpass.getpass("Enrollment code: ")
 
 
 def cpu_ticks():
@@ -103,7 +127,7 @@ class Worker:
                          {"Authorization": "Bearer " + self.key,
                           "Content-Type": "application/json"})
             response = conn.getresponse()
-            if not 200 <= response.status < 300:
+            if not 200 <= response.status < 300 or (action == "enroll" and response.status != 201):
                 raise ProtocolError(f"{action} HTTP {response.status}")
             data = response.read(65537)
             if len(data) > 65536:
@@ -114,6 +138,26 @@ class Worker:
             return reply
         finally:
             conn.close()
+
+    def enroll(self, path):
+        if not re.fullmatch(r"[a-f0-9]{64}", self.key):
+            raise ValueError("Invalid enrollment code")
+        if os.name != "posix":
+            raise ValueError("VC_KEY_FILE requires POSIX file permissions")
+        # Reserve the destination before consuming a single-use code.
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                os.fchmod(fd, 0o600)
+                key = self.post("enroll").get("key")
+                if not isinstance(key, str) or not re.fullmatch(r"[a-f0-9]{64}", key):
+                    raise ProtocolError("Invalid enrollment response")
+                stream.write((key + "\n").encode("ascii"))
+                stream.flush()
+                os.fsync(fd)
+        except BaseException:
+            os.unlink(path)
+            raise
 
     def poll(self):
         measurements = telemetry()
@@ -137,13 +181,29 @@ class Worker:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--once", action="store_true", help="poll once and exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--once", action="store_true", help="poll once and exit")
+    mode.add_argument("--enroll", action="store_true",
+                      help="exchange VC_ENROLL_CODE for a new private VC_KEY_FILE")
     args = parser.parse_args()
     try:
-        worker = Worker(os.environ["VC_BASE_URL"], os.environ["VC_WORKER_ID"],
-                        os.environ["VC_WORKER_KEY"])
+        origin, name = os.environ["VC_BASE_URL"], os.environ["VC_WORKER_ID"]
+        path = os.environ.get("VC_KEY_FILE")
+        if args.enroll:
+            if not path:
+                parser.error("--enroll requires VC_KEY_FILE")
+            Worker(origin, name, enrollment_code()).enroll(path)
+            print("Enrolled. Worker key saved.")
+            return 0
+        key = read_key(path) if path is not None else os.environ["VC_WORKER_KEY"]
+        worker = Worker(origin, name, key)
+    except (ProtocolError, OSError, http.client.HTTPException, EOFError,
+            RecursionError, getpass.GetPassWarning) as error:
+        message = str(error) if isinstance(error, ProtocolError) else type(error).__name__
+        print(f"Worker setup failed: {message}", file=sys.stderr)
+        return 1
     except (ValueError, KeyError):
-        parser.error("Check VC_BASE_URL, VC_WORKER_ID and VC_WORKER_KEY")
+        parser.error("Check VC_BASE_URL, VC_WORKER_ID and worker credentials")
     delay = 5
     while True:
         try:
