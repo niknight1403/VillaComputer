@@ -100,9 +100,14 @@ function vc_handle_request(): never {
     if ($path === '/api/v1/health' && $method === 'GET') {
         $configured = vc_compute_configured($pdo);
         $online = $configured && vc_compute_online($pdo) > 0;
+        // The build writes a public commit hash, never a request parameter or runtime secret.
+        $file = __DIR__ . '/build-revision.txt';
+        $revision = is_readable($file) ? file_get_contents($file, false, null, 0, 42) : false;
         json_out([
             'ok' => true,
             'service' => 'VillaComputer Backend',
+            ...(is_string($revision) && preg_match('/\A[0-9a-f]{40}\n?\z/', $revision)
+                ? ['build_revision' => rtrim($revision, "\n")] : []),
             'status' => 'DEGRADED',
             'schema_version' => '1.3',
             'php_version' => PHP_VERSION,
