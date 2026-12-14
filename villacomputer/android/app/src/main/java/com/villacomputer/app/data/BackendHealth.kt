@@ -28,13 +28,37 @@ internal fun backendHealthSummary(health: HealthResponse): String {
 
 internal class HealthReplyFailure(message: String) : IOException(message)
 
+internal fun connectionFailureMessage(error: Exception): String = when (error) {
+    is java.net.UnknownHostException -> "Servername nicht gefunden. Prüfe Adresse und Internetverbindung."
+    is java.net.SocketTimeoutException -> "Zeitüberschreitung. Prüfe das Netzwerk und versuche es erneut."
+    is java.net.ConnectException -> "Verbindung fehlgeschlagen. Prüfe Server und Port."
+    is javax.net.ssl.SSLException -> "TLS-Verbindung fehlgeschlagen. Prüfe Serveradresse, Zertifikat und Gerätezeit."
+    else -> "Verbindungstest fehlgeschlagen. Prüfe Erreichbarkeit, TLS und Serveradresse."
+}
+
+private fun httpFailureMessage(response: Response): String {
+    val code = response.code
+    val retrySeconds = response.header("Retry-After")?.toIntOrNull()?.takeIf { it in 1..86400 }
+    val retry = if (retrySeconds != null) "In $retrySeconds Sekunden erneut prüfen." else "Später erneut prüfen."
+    val hint = when (code) {
+        401, 403 -> "Zugriff verweigert. Prüfe die Freigabe der Statusroute."
+        404 -> "Statusroute fehlt. Prüfe Serveradresse und Backend-Installation."
+        429 -> "Zu viele Anfragen. $retry"
+        502, 504 -> "Gateway erreicht das Backend nicht rechtzeitig. $retry"
+        503 -> "Dienst vorübergehend nicht verfügbar. $retry"
+        in 500..599 -> "Serverfehler. $retry"
+        else -> "Unerwartete Antwort. Prüfe die Serveradresse."
+    }
+    return "HTTP $code · $hint"
+}
+
 private val healthJson = Json { ignoreUnknownKeys = true }
 
 internal fun readBackendHealth(response: Response): HealthResponse {
     if (response.code in 300..399) {
         throw HealthReplyFailure("Der Backend-Server leitet weiter. Trage die endgültige HTTPS-Adresse ein.")
     }
-    if (!response.isSuccessful) throw HealthReplyFailure("Verbindungstest: HTTP ${response.code}.")
+    if (response.code != 200) throw HealthReplyFailure(httpFailureMessage(response))
     val body = response.body ?: throw HealthReplyFailure("Der Server hat keine Daten geliefert.")
     val type = body.contentType()
     if (type == null || type.type != "application" || type.subtype != "json") {

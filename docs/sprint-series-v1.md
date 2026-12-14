@@ -97,10 +97,22 @@ URLs eingestellt und korrigiert Hostnamen nicht automatisch. „Weiter“
 wechselt lediglich zum Gerätenamen: Speichern und Verbindungstest erfolgen weiterhin
 erst nach Betätigung der gesonderten Schaltfläche.
 
+Nachweis 007: [PR #25](https://github.com/niknight1403/VillaComputer/pull/25),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49326231396).
+Neun Android-Verbindungstests im Branch-XML bestätigt; beide Main-Jobs grün.
+
+## 008 – Ungültige Serveradressen vor dem Speichern abfangen
+
+Prüfen und Synchronisieren validieren dieselbe HTTPS-Serveradresse lokal.
+Ungültige Eingaben bleiben im Feld, werden nicht gespeichert und lösen
+keine Anfrage aus. Eine abgelehnte Änderung während einer Anmeldung startet
+auch keine Synchronisierung gegen den alten Server. Der Android-Test prüft
+die Reihenfolge und weist die Nichtausführung der Callbacks nach.
+
 ## Nächster Kandidat
 
-008: Bei ungültigen Serveradressen vor dem Speichern einen klaren lokalen
-Hinweis geben, ohne eine Anfrage zu senden oder eine bestehende Adresse zu ersetzen.
+009: Beim Speichern einer gültigen Serveradresse den Statusübergang und
+die Abmeldung bei einem Serverwechsel verständlicher machen.
 
 Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
 und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.

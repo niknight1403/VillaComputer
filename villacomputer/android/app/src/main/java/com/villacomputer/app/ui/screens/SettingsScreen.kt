@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.villacomputer.app.data.commitBackendAddress
 import com.villacomputer.app.model.AppSettings
 import com.villacomputer.app.ui.VillaUiState
 import com.villacomputer.app.ui.components.CompactCard
@@ -29,7 +30,7 @@ import com.villacomputer.app.ui.theme.LocalVillaColors
 @Composable
 fun SettingsScreen(
     ui: VillaUiState,
-    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Boolean,
     onTestHealth: (String) -> Unit,
     onFlushSync: () -> Unit,
     onLogin: (String, String, String?) -> Unit,
@@ -40,6 +41,26 @@ fun SettingsScreen(
     var apiUrlInput by remember(settings.baseUrl) { mutableStateOf(settings.baseUrl) }
     var deviceNameInput by remember(settings.deviceName) { mutableStateOf(settings.deviceName) }
     var showAuthDialog by remember { mutableStateOf(false) }
+    var addressError by remember(settings.baseUrl) { mutableStateOf<String?>(null) }
+
+    fun submitConnection(action: (String) -> Unit) {
+        addressError = commitBackendAddress(
+            draft = apiUrlInput,
+            saved = settings.baseUrl,
+            save = { address ->
+                onUpdateSettings {
+                    it.copy(
+                        baseUrl = address,
+                        deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
+                    )
+                }
+            },
+            next = { address ->
+                apiUrlInput = address
+                action(address)
+            },
+        )
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -188,7 +209,10 @@ fun SettingsScreen(
         item { SectionHeader(title = "API-VERBINDUNG & LOKALER SQLITE-CACHE") }
         item {
             CompactCard {
-                BackendAddressField(apiUrlInput) { apiUrlInput = it }
+                BackendAddressField(apiUrlInput, addressError) {
+                    apiUrlInput = it
+                    addressError = null
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = deviceNameInput,
@@ -201,25 +225,8 @@ fun SettingsScreen(
                 ConnectionActions(
                     checking = ui.isCheckingBackend,
                     message = ui.backendCheckMessage.takeIf { apiUrlInput.trim() == settings.baseUrl },
-                    onCheck = {
-                        val requested = apiUrlInput.trim().ifBlank { settings.baseUrl }
-                        onUpdateSettings {
-                            it.copy(
-                                baseUrl = requested,
-                                deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
-                            )
-                        }
-                        onTestHealth(requested)
-                    },
-                    onSync = {
-                        onUpdateSettings {
-                            it.copy(
-                                baseUrl = apiUrlInput.trim().ifBlank { it.baseUrl },
-                                deviceName = deviceNameInput.trim().ifBlank { it.deviceName },
-                            )
-                        }
-                        onFlushSync()
-                    },
+                    onCheck = { submitConnection(onTestHealth) },
+                    onSync = { submitConnection { onFlushSync() } },
                 )
                 Spacer(Modifier.height(10.dp))
                 DetailRow("Letzter SQLite-Snapshot", formatRelativeDe(ui.dbStats.lastSyncEpochSec))

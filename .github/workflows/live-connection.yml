@@ -1,0 +1,24 @@
+name: VillaComputer live connection
+on:
+  push:
+    branches:
+      - release/connection-1.0.1-beta.3
+      - main
+    paths:
+      - '.github/workflows/live-connection.yml'
+      - 'scripts/check_deployed_backend.py'
+      - 'villacomputer/backend/site/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify-live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the configured HTTPS backend from an independent network
+        run: |
+          python3 -B scripts/check_deployed_backend.py https://villacomputer-api-production.up.railway.app

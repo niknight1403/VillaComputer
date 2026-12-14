@@ -58,6 +58,7 @@ class BackendHealthLayoutTest {
     @Test fun cannotStartSecondConnectionCheckWhileBusy() {
         render(true)
         compose.onNodeWithTag("connection-check").assertIsNotEnabled()
+        compose.onNodeWithTag("connection-sync").assertIsNotEnabled()
         compose.onNodeWithText("Server wird geprüft …").assertIsDisplayed()
     }
 }

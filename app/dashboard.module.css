@@ -34,9 +34,6 @@
 .card { min-width: 0; overflow-wrap: anywhere; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 9px; }
 .metric { font-size: clamp(18px, 4vw, 26px); line-height: 1.2; letter-spacing: -.035em; font-weight: 760; }
 .card .badge { margin-top: auto; }
-.findings { display: grid; gap: 10px; }
-.finding { padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
-.finding h3 { font-size: 15px; line-height: 1.4; margin: 8px 0 5px; }
 .footer { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 16px; }
 .nav { position: fixed; z-index: 10; bottom: 0; left: 0; right: 0; display: flex; justify-content: center; gap: 3px; padding: 7px 8px calc(7px + env(safe-area-inset-bottom, 0px)); background: #0c1523; border-top: 1px solid var(--line); }
 .nav a { flex: 1; min-width: 0; max-width: 180px; min-height: 48px; display: grid; place-items: center; align-content: center; gap: 2px; text-decoration: none; color: #d0e0f3; font-size: 11px; font-weight: 650; border-radius: 10px; }
@@ -44,9 +41,8 @@
 .nav a:focus-visible { outline: 2px solid #a6e7ff; outline-offset: -2px; }
 .nav svg { width: 20px; height: 20px; }
 @media (max-width: 359px) { .cards { grid-template-columns: 1fr; } .content { padding-inline: 12px; } .hero { padding: 16px; } .header { flex-wrap: wrap; } }
-@media (min-width: 720px) { .content { padding: 32px 32px 100px; } .hero { grid-template-columns: minmax(0,1fr) 240px; align-items: center; padding: 32px; } .cards { grid-template-columns: repeat(4,minmax(0,1fr)); } .findings { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (min-width: 720px) { .content { padding: 32px 32px 100px; } .hero { grid-template-columns: minmax(0,1fr) 240px; align-items: center; padding: 32px; } .cards { grid-template-columns: repeat(4,minmax(0,1fr)); } }
 @media (prefers-reduced-motion: no-preference) { .ring:first-child { animation: orbit 8s ease-in-out infinite alternate; } @keyframes orbit { to { transform: rotate(12deg) scaleY(.72); } } }
-@media (max-height: 480px) and (orientation: landscape) { .nav { position: static; } .content { padding-bottom: 24px; } }
 
 .installPanel { margin-top: 24px; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
 .installButton { min-height: 48px; margin-bottom: 8px; padding: 10px 16px; border: 1px solid #6faac6; border-radius: 12px; background: #193751; color: var(--ink); font: inherit; font-weight: 700; cursor: pointer; }
@@ -55,3 +51,26 @@
 .installHelp p + p { margin-top: 8px; }
 .installButton:focus-visible, .installHelp summary:focus-visible { outline: 2px solid #a6e7ff; outline-offset: 3px; }
 .content { padding-top: max(20px, env(safe-area-inset-top, 0px)); }
+.jump, .group summary { display: block; min-height: 48px; padding-block: 13px; font-size: 14px; font-weight: 650; color: #a6e7ff; cursor: pointer; }
+.jump { text-decoration: underline; text-underline-offset: 4px; }
+.group summary { display: list-item; }
+.jump:focus-visible, .group summary:focus-visible { outline: 2px solid #a6e7ff; outline-offset: 2px; }
+.group { padding-inline: 14px; margin-top: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.group li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding-block: 12px; border-top: 1px solid var(--line); font-size: 14px; }
+.progress { width: 100%; height: 9px; accent-color: #69e5ce; }
+.badge[data-status='VERIFIED'] { background: #103237; color: #92f2dc; border-color: #30706c; }
+.badge[data-status='NOT_RUN'] { background: #172942; color: #bedaff; border-color: #365676; }
+.content { overflow-wrap: anywhere; }
+.content :is(summary, a, button) { scroll-margin-block-end: calc(84px + env(safe-area-inset-bottom, 0px)); }
+@media (max-width: 719px) {
+  .orbit { display: none; }
+  .hero { padding-block: 16px 6px; }
+  .header { margin-bottom: 14px; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card { padding: 11px; }
+  .metric { font-size: 16px; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .nav a { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; }
+  .nav { padding-block: 2px max(2px, env(safe-area-inset-bottom, 0px)); }
+}

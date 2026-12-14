@@ -13,9 +13,9 @@ android {
         applicationId = "com.villacomputer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
-        buildConfigField("String", "API_BASE_URL", "\"https://villacomputer-api.tooyn.io\"")
+        versionCode = 4
+        versionName = "1.0.1-beta.3"
+        buildConfigField("String", "API_BASE_URL", "\"https://villacomputer-api-production.up.railway.app\"")
     }
 
     buildFeatures {
@@ -24,6 +24,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = false
         }

@@ -23,6 +23,17 @@ class BackendHealthTest {
         assertTrue(backendHealthSummary(current.copy(service = "Other")).contains("kein funktionsfähiges"))
     }
 
+    @Test fun storedAddressesAreCheckedForAllApiRoutes() {
+        for (invalid in listOf("http://example.test", "https://example.test:", "https://example.test/a/..",
+            "https://user@example.test", "https://%65xample.test", "https://example.test?")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                ApiClient.buildRouteUrl(invalid, "/api/v1/auth/login")
+            }
+        }
+        assertEquals("https://example.test:8443/api.php?route=%2Fapi%2Fv1%2Fjobs",
+            ApiClient.buildRouteUrl(" HTTPS://Example.test:8443/ ", "api/v1/jobs"))
+    }
+
     @Test fun requestUsesOnlyCredentialFreeHttpsGet() {
         val request = ApiClient.healthRequest("https://example.test/")
         assertEquals("GET", request.method)

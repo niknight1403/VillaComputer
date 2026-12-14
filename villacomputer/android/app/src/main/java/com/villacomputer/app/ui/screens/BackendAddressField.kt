@@ -14,13 +14,14 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 
 @Composable
-internal fun BackendAddressField(value: String, onChange: (String) -> Unit) {
+internal fun BackendAddressField(value: String, error: String? = null, onChange: (String) -> Unit) {
     val focus = LocalFocusManager.current
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text("Serveradresse") },
-        supportingText = { Text("HTTPS-Adresse ohne Pfad oder Zugangsdaten eingeben.") },
+        isError = error != null,
+        supportingText = { Text(error ?: "HTTPS-Adresse ohne Pfad oder Zugangsdaten eingeben.") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             autoCorrectEnabled = false,

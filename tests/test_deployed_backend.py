@@ -20,6 +20,11 @@ class DeploymentContractTests(unittest.TestCase):
             with self.subTest(origin=origin), self.assertRaises(ValueError):
                 endpoint(origin, HEALTH)
 
+    def test_reject_ambiguous_origins(self):
+        for suffix in (":", ":0", ":65536", ":bad", "?", "#", " a", "/..", "%20", "\nfoo"):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                endpoint("https://example.test" + suffix, HEALTH)
+
     def test_current_contract_even_if_worker_offline(self):
         self.assertEqual(verify(health(), (401, {"ok": False})), [])
 

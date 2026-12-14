@@ -16,7 +16,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,7 +25,7 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Sicherer HTTPS-JSON-Client für das VillaComputer-Backend (https://villacomputer-api.tooyn.io).
+ * Sicherer HTTPS-JSON-Client für das VillaComputer-Backend (https://villacomputer-api-production.up.railway.app).
  * Sendet Sitzungstoken ausschließlich im Authorization-Header.
  */
 object ApiClient {
@@ -42,7 +41,9 @@ object ApiClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     fun buildRouteUrl(baseUrl: String, route: String): String {
-        val cleanBase = (baseUrl.ifBlank { BuildConfig.API_BASE_URL }).trimEnd('/')
+        val cleanBase = requireNotNull(parseBackendOrigin(baseUrl.ifBlank { BuildConfig.API_BASE_URL })) {
+            INVALID_BACKEND_ADDRESS
+        }.toString().removeSuffix("/")
         val normalizedRoute = if (route.startsWith("/")) route else "/$route"
         val encoded = URLEncoder.encode(normalizedRoute, "UTF-8")
         return "$cleanBase/api.php?route=$encoded"
@@ -99,14 +100,7 @@ object ApiClient {
     }
 
     internal fun healthRequest(baseUrl: String): Request {
-        val candidate = baseUrl.ifBlank { BuildConfig.API_BASE_URL }.trim()
-        val origin = candidate.toHttpUrlOrNull()
-        require(origin != null && origin.isHttps && origin.username.isEmpty() &&
-            origin.password.isEmpty() && '@' !in candidate && origin.encodedPath == "/" &&
-            origin.query == null && origin.fragment == null) {
-            "Für den Verbindungstest ist eine HTTPS-Serveradresse ohne Pfad oder Zugangsdaten nötig."
-        }
-        return Request.Builder().url(buildRouteUrl(origin.toString(), "/api/v1/health"))
+        return Request.Builder().url(buildRouteUrl(baseUrl, "/api/v1/health"))
             .header("Accept", "application/json").get().build()
     }
 

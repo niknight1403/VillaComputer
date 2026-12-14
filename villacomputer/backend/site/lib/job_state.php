@@ -363,14 +363,22 @@ final class JobStore {
      * Jobs without an owner are visible to admins only.
      */
     public function listVisible(?int $userId, bool $isAdmin, int $limit = 100): array {
-        if ($isAdmin) {
-            $stmt = $this->pdo->prepare('SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?');
-            $stmt->execute([$limit]);
-        } else {
-            $stmt = $this->pdo->prepare('SELECT * FROM jobs WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT ?');
-            $stmt->execute([(int)$userId, $limit]);
-        }
-        return $stmt->fetchAll();
+        // Dashboard and job lists never need potentially large worker results or payloads.
+        $sql = 'SELECT id, state, attempts, max_attempts, progress, updated_at, kind, dead_lettered_at
+                FROM jobs' . ($isAdmin ? '' : ' WHERE owner_user_id = ?')
+             . ' ORDER BY updated_at DESC, id DESC LIMIT ?';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($isAdmin ? [$limit] : [$userId, $limit]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Count the whole visible queue when a dashboard page may be truncated. */
+    public function visibleStateCounts(?int $userId, bool $isAdmin): array {
+        $sql = 'SELECT state, COUNT(*) FROM jobs'
+             . ($isAdmin ? '' : ' WHERE owner_user_id = ?') . ' GROUP BY state';
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($isAdmin ? [] : [$userId]);
+        return $stmt->fetchAll(PDO::FETCH_KEY_PAIR);
     }
 
     /**

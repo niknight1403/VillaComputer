@@ -86,7 +86,7 @@ class VillaRepository(private val db: VillaLocalDatabase) {
         } catch (e: IllegalArgumentException) {
             RepoResult.Error("Verbindungstest fehlgeschlagen. Prüfe die HTTPS-Adresse und die Serverantwort.")
         } catch (e: Exception) {
-            RepoResult.Error("Verbindungstest fehlgeschlagen. Prüfe Erreichbarkeit, TLS und Serveradresse.")
+            RepoResult.Error(connectionFailureMessage(e))
         }
     }
 

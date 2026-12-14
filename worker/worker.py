@@ -19,6 +19,10 @@ class ProtocolError(Exception):
     """A safe, local diagnostic. Never include remote content or credentials."""
 
 
+class TemporaryResponseError(ProtocolError):
+    """The backend or its gateway is temporarily unavailable."""
+
+
 def parse_origin(value):
     if not re.fullmatch(r"https?://[A-Za-z0-9.\[\]:_-]+/?", value):
         raise ValueError("VC_BASE_URL must be an HTTP(S) origin")
@@ -323,11 +327,13 @@ class Worker:
                          {"Authorization": "Bearer " + self.key,
                           "Content-Type": "application/json"})
             response = conn.getresponse()
+            if response.status in (502, 503, 504):
+                raise TemporaryResponseError(f"{path} HTTP {response.status}")
+            if not 200 <= response.status < 300:
+                raise ProtocolError(f"{path} HTTP {response.status}")
             data = response.read(65537)
             if len(data) > 65536:
                 raise ProtocolError("Response too large")
-            if not 200 <= response.status < 300:
-                raise ProtocolError(f"{path} HTTP {response.status}")
             reply = json.loads(data)
             if not isinstance(reply, dict) or reply.get("ok") is not True:
                 raise ProtocolError(f"{path} rejected")
@@ -354,9 +360,17 @@ class Worker:
         return job
 
     def event(self, job_id, event_id, event_type, **fields):
-        return self._post(f"/api/v1/jobs/{job_id}/events",
-                          {"worker": self.worker, "event_id": event_id,
-                           "type": event_type, **fields})
+        path = f"/api/v1/jobs/{job_id}/events"
+        payload = {"worker": self.worker, "event_id": event_id, "type": event_type, **fields}
+        try:
+            return self._post(path, payload)
+        except (TemporaryResponseError, TimeoutError, ConnectionError, http.client.IncompleteRead):
+            if event_type != "finished":
+                raise
+            # applyWorkerEvent deduplicates event_id. Only redeliver the result,
+            # never re-execute the job or repeat a provider request.
+            time.sleep(1)
+            return self._post(path, payload)
 
     def checkpoint(self, job_id, seq, data):
         return self._post(f"/api/v1/jobs/{job_id}/checkpoints",
