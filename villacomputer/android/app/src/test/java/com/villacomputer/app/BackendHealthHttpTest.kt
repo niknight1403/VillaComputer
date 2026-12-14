@@ -1,6 +1,7 @@
 package com.villacomputer.app
 
 import com.villacomputer.app.data.ApiClient
+import com.villacomputer.app.data.connectionFailureMessage
 import com.villacomputer.app.data.HealthReplyFailure
 import com.villacomputer.app.data.readBackendHealth
 import java.net.InetAddress
@@ -49,7 +50,38 @@ class BackendHealthHttpTest {
     @Test fun doesNotUseServerErrorBodyAsUserMessage() {
         response(503, "application/json", """{"error":"interner Diagnoseinhalt"}""").use {
             val failure = assertThrows(HealthReplyFailure::class.java) { readBackendHealth(it) }
-            assertEquals("Verbindungstest: HTTP 503.", failure.message)
+            assertEquals("HTTP 503 · Dienst vorübergehend nicht verfügbar. Später erneut prüfen.", failure.message)
+        }
+    }
+
+    @Test fun givesSafeRecoveryHintsForTypicalHttpFailures() {
+        for ((code, hint) in mapOf(202 to "Unerwartete", 401 to "Zugriff", 403 to "Zugriff",
+            404 to "Statusroute", 429 to "Anfragen", 502 to "Gateway", 503 to "Dienst", 504 to "Gateway")) {
+            response(code, "text/html", "private details").newBuilder().header("Retry-After", "90").build().use {
+                val message = assertThrows(HealthReplyFailure::class.java) { readBackendHealth(it) }.message.orEmpty()
+                assertTrue(message.contains("HTTP $code"))
+                assertTrue(message.contains(hint))
+                assertFalse(message.contains("private details"))
+                if (code == 429 || code == 503) assertTrue(message.contains("90 Sekunden"))
+            }
+        }
+        response(503, "text/html", "").newBuilder().header("Retry-After", "private details").build().use {
+            val message = assertThrows(HealthReplyFailure::class.java) { readBackendHealth(it) }.message.orEmpty()
+            assertTrue(message.contains("Später erneut"))
+            assertFalse(message.contains("private details"))
+        }
+    }
+
+    @Test fun transportErrorsDoNotExposeRawDetails() {
+        for ((error, hint) in listOf(
+            java.net.UnknownHostException("private details") to "Servername",
+            SocketTimeoutException("private details") to "Zeitüberschreitung",
+            java.net.ConnectException("private details") to "Port",
+            javax.net.ssl.SSLException("private details") to "Zertifikat",
+        )) {
+            val message = connectionFailureMessage(error)
+            assertTrue(message.contains(hint))
+            assertFalse(message.contains("private details"))
         }
     }
 

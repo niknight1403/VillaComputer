@@ -1,18 +1,38 @@
 import styles from './dashboard.module.css'
 import { InstallApp } from '@/components/install-app'
 
-const controls = [
-  { name: 'Compute-Worker', value: '0 verifiziert', status: 'Blockiert' },
-  { name: 'Live-LLM-Routen', value: '0 konfiguriert', status: 'Nicht eingerichtet' },
-  { name: 'Persistente Jobs', value: 'Nicht verfügbar', status: 'Im Backup simuliert' },
-  { name: 'Produktionsfreigabe', value: 'Gesperrt', status: 'Blockiert' },
-]
+import audit from '@/RELEASE_GATE.json'
 
-const findings = [
-  { title: 'Demo-Administrator', detail: 'Das Backup erstellte einen fest codierten Demo-Admin. Der Android-Client versuchte nach HTTP 401 automatisch erneut den Demo-Login.', label: 'Kritisch' },
-  { title: 'Simulierter Betriebszustand', detail: 'Seed-Daten und API-Aktionen meldeten GPU-Telemetrie, Jobs, Checkpoints, Runner-Tokens und LLM-Routing ohne reale Worker oder Anbieter.', label: 'Kritisch' },
-  { title: 'Produktionsdaten nicht abgesichert nachgewiesen', detail: 'Die Nginx-Vorlage belegt keine tatsächlich wirksamen Produktionsregeln zum Schutz von SQLite- und Backup-Dateien.', label: 'Blockiert' },
+const checks: Record<string, string> = {
+  'backend-runtime-tests': 'Backend-Tests',
+  'worker-tests': 'Worker-Tests',
+  'backend-source-parity': 'Abgleich der Backend-Dateien',
+  'android-build': 'Android-Build',
+  'android-tests': 'Android-Tests',
+  'web-audit-typecheck': 'Web-Typprüfung',
+  'web-production-build': 'Web-Build',
+  'web-audit-preview': 'Mobile Browseransicht',
+  'security-audit': 'Sicherheitsprüfung',
+  'database-backup-restore': 'Datensicherung und Wiederherstellung',
+  'live-worker-acceptance': 'Worker über HTTPS',
+  'live-llm-inference': 'KI-Anfrage beim Anbieter',
+  'production-hosting-verification': 'Produktionsserver',
+  'signed-release-artifact': 'Produktionssignatur',
+  'ci-verification-of-this-change': 'Automatisierte Integrationstests',
+}
+const labels: Record<string, string> = {
+  VERIFIED: 'Bestätigt', BLOCKED: 'Blockiert', PARTIAL: 'Teilweise geprüft', NOT_RUN: 'Ausstehend',
+}
+const verified = audit.gates.filter(check => check.status === 'VERIFIED')
+const pending = audit.gates.filter(check => check.status !== 'VERIFIED')
+const released = audit.releaseAllowed && pending.length === 0
+const controls = [
+  ['production-hosting-verification', 'Hosting'],
+  ['live-worker-acceptance', 'Worker'],
+  ['live-llm-inference', 'KI-Anfrage'],
+  ['signed-release-artifact', 'Signatur'],
 ]
+const repo = 'https://github.com/niknight1403/VillaComputer'
 
 const navigation = [
   { href: '#overview', label: 'Übersicht', path: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
@@ -28,53 +48,63 @@ export default function Page() {
         <header className={styles.header}>
           <div className={styles.brand}>
             <span className={styles.logo} aria-hidden="true">VC</span>
-            <div><div className={styles.name}>VillaComputer</div><div className={styles.muted}>Engineering Control Plane</div></div>
+            <div><div className={styles.name}>VillaComputer</div><div className={styles.muted}>Technischer Prüfbericht</div></div>
           </div>
           <span className={styles.badge}>Auditmodus</span>
         </header>
         <section className={styles.hero} aria-labelledby="dashboard-title">
           <div className={styles.heroCopy}>
-            <div className={styles.eyebrow}>Quantum Compute · Infinity</div>
+            <div className={styles.eyebrow}>Android · Beta</div>
             <h1 id="dashboard-title">Dein Compute Control Center</h1>
-            <p>Quellcode-Audit, keine Live-Verbindung. Nicht verifizierte Dienste werden als blockiert oder nicht konfiguriert ausgewiesen. Keine simulierten Hardware- oder Inferenzergebnisse.</p>
+            <p>Prüfstand vom <time dateTime={audit.auditedAt}>{audit.auditedAt.split('-').reverse().join('.')}</time> · Keine Live-Daten</p>
+            <a className={styles.jump} href="#audit">{pending.length} offene Prüfungen ansehen ↓</a>
           </div>
           <div className={styles.orbit} aria-hidden="true">
             <div className={styles.ring} /><div className={styles.ring} /><div className={styles.ring} />
-            <div className={styles.core}>AUDIT<br />OFFLINE</div>
+            <div className={styles.core}>{verified.length} / {audit.gates.length}<br />BESTÄTIGT</div>
           </div>
         </section>
         <section className={styles.section} id="services" aria-labelledby="service-title">
           <h2 id="service-title">Dienststatus laut Quellcode-Audit</h2>
           <div className={styles.cards}>
-            {controls.map(control => (
-              <article key={control.name} className={styles.card}>
-                <h3 className={styles.muted}>{control.name}</h3>
-                <div className={styles.metric}>{control.value}</div>
-                <span className={styles.badge}>{control.status}</span>
-              </article>
-            ))}
+            {controls.map(([id, name]) => {
+              const status = audit.gates.find(gate => gate.id === id)?.status ?? ''
+              return (
+                <article key={id} className={styles.card}>
+                  <h3 className={styles.metric}>{name}</h3>
+                  <span className={styles.badge} data-status={status}>{labels[status] ?? 'Unbekannt'}</span>
+                </article>
+              )
+            })}
           </div>
         </section>
         <section className={styles.section} id="release" aria-labelledby="release-title">
           <div className={styles.gate}>
-            <div className={styles.gateTop}><h2 id="release-title">Release-Gate</h2><span className={styles.badge}>Blockiert</span></div>
-            <p className={styles.muted}>Das Archiv enthält Android 1.0 (versionCode 1). Eine Freigabe für 2.0 setzt verifizierte Authentifizierung, reale Laufzeitdaten, Worker-Integration, Deployment-Schutz und bestandene Tests voraus.</p>
+            <div className={styles.gateTop}><h2 id="release-title">Produktionsfreigabe</h2><span className={styles.badge} data-status={released ? 'VERIFIED' : 'BLOCKED'}>{released ? 'Freigegeben' : 'Blockiert'}</span></div>
+            <p className={styles.muted}>Die Android-Beta ist für Testdaten vorgesehen. Die Freigabe für den Produktivbetrieb wird separat geprüft.</p>
+            <a className={styles.jump} href={repo + '/releases'}>Versionen auf GitHub ↗</a>
           </div>
         </section>
         <section className={styles.section} id="audit" aria-labelledby="audit-title">
-          <h2 id="audit-title">Priorisierte Audit-Befunde</h2>
-          <div className={styles.findings}>
-            {findings.map(finding => (
-              <article className={styles.finding} key={finding.title}>
-                <span className={styles.badge}>{finding.label}</span>
-                <h3>{finding.title}</h3>
-                <p className={styles.muted}>{finding.detail}</p>
-              </article>
-            ))}
-          </div>
+          <h2 id="audit-title">Prüfbericht · {verified.length} von {audit.gates.length} bestätigt</h2>
+          <progress className={styles.progress} aria-label="Bestätigte Prüfungen" value={verified.length} max={audit.gates.length} />
+          {[pending, verified].map((group, index) => (
+            <details key={index} className={styles.group} open={index === 0}>
+              <summary>{index === 0 ? 'Offen' : 'Bestätigt'} ({group.length})</summary>
+              <ul>
+                {group.map(check => (
+                  <li key={check.id}>
+                    {checks[check.id] ?? check.id}
+                    <span className={styles.badge} data-status={check.status}>{labels[check.status] ?? 'Unbekannt'}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+          <a className={styles.jump} href={repo + '/actions/runs/49327915118'}>Serverprüfung vom 14.12.2026 · HTTP 503 ↗</a>
         </section>
         <InstallApp />
-        <footer className={styles.footer}><p className={styles.muted}>Quelle: VillaComputer-Backup.zip · 14.12.2026. Deployment, externe Zugangsdaten und Live-Worker wurden nicht geprüft.</p></footer>
+        <footer className={styles.footer}><p className={styles.muted}>Quelle RELEASE_GATE.json · Geprüfter Commit {audit.auditedCommit.slice(0, 7)}. Der Bericht bildet den damaligen Stand ab.</p></footer>
       </main>
       <nav className={styles.nav} aria-label="Dashboard-Navigation">
         {navigation.map(item => (

@@ -29,7 +29,7 @@ internal fun ConnectionActions(
             enabled = !checking,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("connection-check"),
         ) {
-            Text("Verbindung prüfen und speichern")
+            Text("Speichern und Verbindung prüfen")
         }
         Text(
             text = if (checking) "Server wird geprüft …" else message.orEmpty(),
@@ -41,6 +41,7 @@ internal fun ConnectionActions(
         )
         Button(
             onClick = onSync,
+            enabled = !checking,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("connection-sync"),
         ) {
             Text("Jetzt synchronisieren")

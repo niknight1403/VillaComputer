@@ -43,6 +43,14 @@ async function main() {
         assert.equal(await page.locator(hash).count(),1)
       }
       assert.equal(await page.locator('#release').getByText('Blockiert',{exact:true}).count(),1)
+      const audit = require('../RELEASE_GATE.json')
+      const pending = audit.gates.filter(check => check.status !== 'VERIFIED').length
+      await page.getByRole('link', {name: /offene Prüfungen ansehen/}).click()
+      await page.waitForURL('**/#audit')
+      assert.equal(await page.locator('#audit details[open] li').count(), pending)
+      await page.locator('#audit summary').last().click()
+      assert.equal(await page.locator('#audit details[open] li').count(), audit.gates.length)
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
       assert.deepEqual(errors, [])
       await page.close()
       console.log('PASS', viewport)

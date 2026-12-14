@@ -16,7 +16,7 @@ import time
 root = Path(__file__).resolve().parents[1]
 
 
-def run(directory, shared, source_site):
+def run(directory, shared, source_site, worker_path):
     site = Path(directory) / 'site'
     shutil.copytree(source_site, site, ignore=shutil.ignore_patterns('data'))
     with socket.socket() as sock:
@@ -87,7 +87,7 @@ def run(directory, shared, source_site):
                    VC_KEY_FILE=str(keyfile))
         env.pop('VC_WORKER_KEY', None)
         env.pop('VC_ENROLL_CODE', None)
-        cli = [sys.executable, root / 'worker/worker.py']
+        cli = [sys.executable, worker_path]
         result = subprocess.run(cli + ['--enroll'], env=dict(env, VC_ENROLL_CODE=code),
                                 capture_output=True, check=True, timeout=15)
         secret = keyfile.read_text().strip()
@@ -211,7 +211,7 @@ def run(directory, shared, source_site):
                 with sqlite3.connect(site / 'data/app.db') as db:
                     db.execute('UPDATE vc_jobs SET lease_until=0')
                 call('compute/result', dict(worker='first', id=old['id'], lease=old['lease'], output='late'), key, 409)
-            subprocess.run([sys.executable, root / 'worker/worker.py', '--once'], check=True, timeout=15,
+            subprocess.run([sys.executable, worker_path, '--once'], check=True, timeout=15,
                            env=dict(os.environ, VC_BASE_URL='http://' + address, VC_WORKER_ID='local', VC_WORKER_KEY=key))
             result = call('compute/status', token=token)['jobs'][0]
             assert result['id'] == job['id'] and result['status'] == 'completed'
@@ -257,7 +257,8 @@ def run(directory, shared, source_site):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--site', type=Path, default=root / 'villacomputer/backend/site')
+    parser.add_argument('--worker', type=Path, default=root / 'worker/worker.py')
     args = parser.parse_args()
     for shared in (False, True):
         with tempfile.TemporaryDirectory() as directory:
-            run(directory, shared, args.site)
+            run(directory, shared, args.site, args.worker.resolve())

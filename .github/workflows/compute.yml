@@ -29,7 +29,9 @@ jobs:
           digest="$(cut -d ' ' -f 1 "$out/SHA256SUMS")"
           python3 -B -m scripts.verify_backend_bundle "$out/VillaComputer-site.zip" --sha256 "$digest" --revision "$GITHUB_SHA"
           python3 -m zipfile -e "$out/VillaComputer-site.zip" "$stage/extracted"
-          python3 tests/compute.py --site "$stage/extracted/site"
+          python3 -B scripts/build_worker.py "$out/VillaComputer-worker.pyz"
+          python3 tests/compute.py --site "$stage/extracted/site" --worker "$out/VillaComputer-worker.pyz"
+          (cd "$out" && sha256sum VillaComputer-worker.pyz >> SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Save verified PHP site
         uses: actions/upload-artifact@v4
         with:
@@ -64,9 +66,12 @@ jobs:
           path: villacomputer/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+  beta-web:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/connection-1.0.1-beta.2'
+    uses: ./.github/workflows/mobile-ui.yml
   connection-beta:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/connection-1.0.1-beta.1'
-    needs: [backend, android]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/connection-1.0.1-beta.2'
+    needs: [backend, android, beta-web]
     permissions:
       contents: write
     runs-on: ubuntu-24.04
@@ -90,11 +95,12 @@ jobs:
           tools="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
           "$tools" verify --verbose apk/app-debug.apk
           "${tools%/*}/aapt" dump badging apk/app-debug.apk > manifest.txt
-          grep -F "package: name='com.villacomputer.app.debug' versionCode='2' versionName='1.0.1-beta.1'" manifest.txt
-          mv apk/app-debug.apk VillaComputer-1.0.1-beta.1-debug.apk
-          mv site/VillaComputer-site.zip .
-          sha256sum VillaComputer-1.0.1-beta.1-debug.apk VillaComputer-site.zip > SHA256SUMS
-          gh release create v1.0.1-beta.1 --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title 'VillaComputer 1.0.1 Beta 1 – Android-Verbindung' \
-            --notes 'Testversion mit separater Android-App-ID und Debug-Signatur. Nur mit Testdaten verwenden. Die App prüft HTTPS-Adressen vor dem Speichern und vor API-Aufrufen. Die Serverdiagnose unterscheidet Transportfehler von inkompatiblen Antworten. Enthält das geprüfte PHP-Paket für eigene Testserver. Keine Produktionsfreigabe. Live-Backend, Worker und KI sind nicht abgenommen.' \
-            VillaComputer-1.0.1-beta.1-debug.apk VillaComputer-site.zip SHA256SUMS
+          grep -F "package: name='com.villacomputer.app.debug' versionCode='3' versionName='1.0.1-beta.2'" manifest.txt
+          mv apk/app-debug.apk VillaComputer-1.0.1-beta.2-debug.apk
+          mv site/VillaComputer-site.zip site/VillaComputer-worker.pyz .
+          sha256sum VillaComputer-1.0.1-beta.2-debug.apk VillaComputer-site.zip VillaComputer-worker.pyz > SHA256SUMS
+          gh release create v1.0.1-beta.2 --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'VillaComputer 1.0.1 Beta 2 – Verbindung und Worker' \
+            --notes 'Testversion mit separater Android-App-ID und Debug-Signatur. Nur mit Testdaten verwenden. Die App prüft HTTPS-Adressen vor dem Speichern und vor API-Aufrufen. Die Serverdiagnose unterscheidet Transportfehler von inkompatiblen Antworten. Enthält PHP-Paket und portablen Python-Worker. Bei unterbrochener Ergebnisübertragung kann der Worker die Abschlussmeldung einmal wiederholen. Der voreingestellte Server meldete im Live-Test HTTP 503. Eigenen HTTPS-Testserver verwenden. Keine Produktionsfreigabe. Live-Backend, Worker und KI sind nicht abgenommen.' \
+            VillaComputer-1.0.1-beta.2-debug.apk VillaComputer-site.zip VillaComputer-worker.pyz SHA256SUMS
+          gh release view v1.0.1-beta.2 --json url,assets,isPrerelease,targetCommitish --jq '{url,isPrerelease,targetCommitish,files:[.assets[]|{name,size,digest}]}'

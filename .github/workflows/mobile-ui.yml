@@ -1,11 +1,13 @@
 name: Mobile UI verification
 on:
+  workflow_call:
   pull_request:
     paths:
       - 'app/**'
       - 'components/**'
       - 'tests/mobile-smoke.cjs'
       - 'package.json'
+      - 'RELEASE_GATE.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/mobile-ui.yml'
   push:
@@ -15,6 +17,7 @@ on:
       - 'components/**'
       - 'tests/mobile-smoke.cjs'
       - 'package.json'
+      - 'RELEASE_GATE.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/mobile-ui.yml'
   workflow_dispatch:

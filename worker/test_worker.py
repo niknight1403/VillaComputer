@@ -312,6 +312,28 @@ class TestGenericJobs(unittest.TestCase):
         self.assertEqual(checkpoint["seq"], 1)
         self.assertEqual(checkpoint["data"]["next_index"], 1)
 
+    def test_redeliver_finished_event_without_repeating_the_job(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.replies = [(200, {"ok": True, "job": generic_job()}),
+                               (200, {"ok": True}), (200, {"ok": True}),
+                               (503, {}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.base)}):
+            self.assertEqual(worker.work_once(["file_analysis"]), "completed job-1")
+        self.assertEqual(len(self.server.requests), 5)
+        self.assertEqual(self.server.requests[3], self.server.requests[4])
+        self.assertEqual(self.server.requests[4][2]["result"]["bytes"], 3)
+
+    def test_result_retry_is_bounded_and_excludes_rejections_and_starts(self):
+        worker = Worker(self.url, "node-1", KEY)
+        for event, status, count in (("finished", 502, 2), ("finished", 409, 1),
+                                     ("finished", 401, 1), ("started", 503, 1)):
+            with self.subTest(event=event, status=status):
+                self.server.requests.clear()
+                self.server.replies = [(status, {})] * 3
+                with self.assertRaisesRegex(ProtocolError, f"HTTP {status}"):
+                    worker.event("job-1", "test-event", event)
+                self.assertEqual(len(self.server.requests), count)
+
     def test_work_once_reports_a_fatal_error_honestly(self):
         worker = Worker(self.url, "node-1", KEY)
         self.server.replies = [(200, {"ok": True, "job": generic_job(payload={"root": "missing"})}),

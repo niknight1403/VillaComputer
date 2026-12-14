@@ -36,11 +36,14 @@ function vc_job_public(array $job): array {
 }
 
 function vc_build_state(PDO $pdo, ?array $user = null): array {
-    $jobRows = (new JobStore($pdo))->listVisible(
-        isset($user['id']) ? (int)$user['id'] : null,
-        (($user['role'] ?? '') === 'admin')
-    );
-    $jobCounts = array_count_values(array_column($jobRows, 'state'));
+    $store = new JobStore($pdo);
+    $userId = isset($user['id']) ? (int)$user['id'] : null;
+    $isAdmin = ($user['role'] ?? '') === 'admin';
+    $pageSize = 100;
+    $jobRows = $store->listVisible($userId, $isAdmin, $pageSize);
+    $jobCounts = count($jobRows) < $pageSize
+        ? array_count_values(array_column($jobRows, 'state'))
+        : $store->visibleStateCounts($userId, $isAdmin);
     return [
         'ok' => true,
         'server_time' => time(),

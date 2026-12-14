@@ -55,7 +55,10 @@ fun SettingsScreen(
                     )
                 }
             },
-            next = action,
+            next = { address ->
+                apiUrlInput = address
+                action(address)
+            },
         )
     }
 
