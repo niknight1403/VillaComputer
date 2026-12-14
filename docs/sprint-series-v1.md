@@ -200,9 +200,36 @@ bei konkurrierenden npm-/pnpm-Lockdateien. Ein ungültiger neuer Import
 ersetzt frühere Werte durch einen Fehlerstatus. Es gibt keine Übertragung,
 Speicherung oder automatische GitHub-Verbindung.
 
+Nachweis 014: [PR #35](https://github.com/niknight1403/VillaComputer/pull/35),
+[Main-CI Android/Backend](https://github.com/niknight1403/VillaComputer/actions/runs/49361318283)
+und [Mobile UI](https://github.com/niknight1403/VillaComputer/actions/runs/49361318089).
+Der Produktions-Web-Build lief in fünf Browsergrößen ohne Datenübertragung beim Import.
+
+## 015 – Debug-APK: Paketidentität, Signatur und Prüfsumme nachweisen
+
+Die Android-CI prüft die tatsächliche APK gegen die Gradle-Ausgabe und
+legt unabhängig vom APK-Download `debug-evidence.json` und `SHA256SUMS`
+ab. Der Bericht enthält Paketname, Version, Build-Commit aus der CI und
+den Fingerabdruck des geprüften öffentlichen Zertifikats. Der Commit
+wird nicht als eingebettete oder kryptografische Herkunftsattestierung
+der APK ausgegeben. Ein optionaler Vergleich mit einer zuvor separat
+gehashten Debug-APK verlangt für die statische Update-Freigabe dieselbe
+Paket-ID, dasselbe Zertifikat und einen höheren VersionCode. Das ersetzt
+keinen tatsächlichen Android-Installationstest oder Produktionsschlüssel.
+
+    python3 -B scripts/verify_debug_apk.py app-debug.apk --tools-dir <Android-Build-Tools> --expected-sha256 <SHA-256>
+
+Optional zusätzlich `--previous-debug-apk`, `--previous-sha256` und
+`--require-upgrade` verwenden. Der reine Nachweis veröffentlicht nichts.
+Der im Sprint geprüfte Main-Debug-Build (5bd518b) war kein In-Place-Update
+für die veröffentlichte Beta 4: Das Zertifikat war anders und der
+VersionCode blieb bei 5. Beide APKs waren dennoch gültig debug-signiert.
+
 ## Nächste Kandidaten
 
-015: APK-Identität, Prüfsummen und vorhandene Signatur-/Upgrade-Nachweise.
+016: Test-APK gezielt auf autorisierter Android-Umgebung installieren
+und Start/Erreichbarkeit prüfen. Wenn keine geeignete Umgebung vorhanden
+ist, Gerätetest offen lassen und unabhängige Regressionen bearbeiten.
 Bereits integrierte parallele Arbeit nicht wiederholen oder doppelt zählen.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
