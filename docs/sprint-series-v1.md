@@ -122,10 +122,26 @@ der Server ihn bestätigt. Während die Abmeldung läuft, ist ein zweiter
 Abmeldeversuch über die Schaltfläche gesperrt. Tests unterscheiden Offline-
 Fehler, abgelehnte und bestätigte Widerrufe sowie eine fehlende lokale Sitzung.
 
-## Nächster Kandidat
+Nachweis 009: [PR #30](https://github.com/niknight1403/VillaComputer/pull/30),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49350959154).
+Backend und Android waren am integrierten Commit grün; 17 Android-
+Verbindungstests wurden aus dem separaten Branch-Artefakt bestätigt.
 
-010: Eine abgewiesene Serveradressänderung direkt am Eingabefeld erklären
-und den Entwurf beim Abmelden erhalten.
+## 010 – Blockierten Serverwechsel am Eingabefeld erklären
+
+Ein abgewiesener Wechsel zeigt den nächsten Schritt an der Serveradresse.
+Weder Verbindungstest noch Synchronisierung starten bei abgewiesenen
+Einstellungen. Eine explizite Abmeldung entfernt den überholten Hinweis,
+lässt die eingetippte Adresse aber stehen. Erst ein neuer Klick speichert
+die Adresse und führt die gewählte Aktion aus.
+
+## Nächste Kandidaten
+
+011: Den vollständigen Android-Wechsel mit isoliertem Server und
+Offline-/Timeout-Fall abnehmen. Danach vorhandene Railway-Beta-Nachweise,
+Rechnerdiagnose, Portfolio-Oberfläche und APK-Prüfung in dieser Reihenfolge
+gegen den jeweils aktuellen Main abgleichen. Bereits integrierte parallele
+Arbeit nicht wiederholen oder doppelt zählen.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

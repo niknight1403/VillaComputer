@@ -1,5 +1,6 @@
 package com.villacomputer.app
 
+import com.villacomputer.app.data.BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT
 import com.villacomputer.app.data.INVALID_BACKEND_ADDRESS
 import com.villacomputer.app.data.commitBackendAddress
 import com.villacomputer.app.data.parseBackendOrigin
@@ -31,8 +32,11 @@ class BackendHealthAddressValidationTest {
         assertEquals(listOf("saved $new", "requested $new"), actions)
 
         actions.clear()
-        assertNull(commitBackendAddress(new, saved, { actions.add("refused $it"); false },
-            { fail("refused settings must not dispatch") }))
+        assertEquals(
+            BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT,
+            commitBackendAddress(new, saved, { actions.add("refused $it"); false },
+                { fail("refused settings must not dispatch") }),
+        )
         assertEquals(listOf("refused $new"), actions)
 
         assertNull(commitBackendAddress("  ", saved, { assertEquals(saved, it); true },

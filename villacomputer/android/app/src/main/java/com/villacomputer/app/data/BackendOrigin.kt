@@ -7,6 +7,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 internal const val INVALID_BACKEND_ADDRESS =
     "Gib eine vollständige HTTPS-Adresse ohne Pfad, Zusätze oder Zugangsdaten ein."
 
+internal const val BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT =
+    "Melde dich vor dem Serverwechsel ab. Deine eingegebene Adresse bleibt erhalten."
+
 internal fun parseBackendOrigin(input: String): HttpUrl? {
     val candidate = input.trim()
     val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
@@ -28,6 +31,7 @@ internal fun commitBackendAddress(
 ): String? {
     val address = draft.trim().ifBlank { saved }
     if (parseBackendOrigin(address) == null) return INVALID_BACKEND_ADDRESS
-    if (save(address)) next(address)
+    if (!save(address)) return BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT
+    next(address)
     return null
 }
