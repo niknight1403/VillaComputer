@@ -61,6 +61,31 @@ jobs:
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerDiagnostic*.xml
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the exact debug APK and record evidence
+        run: |
+          set -euo pipefail
+          sdk_tools="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$sdk_tools"
+          apk_dir=villacomputer/android/app/build/outputs/apk/debug
+          out="$RUNNER_TEMP/vc-android-evidence"
+          mkdir -p "$out"
+          python3 -B scripts/verify_debug_apk.py "$apk_dir/app-debug.apk" \
+            --tools-dir "${sdk_tools%/*}" --source-revision "$GITHUB_SHA" \
+            --gradle-metadata "$apk_dir/output-metadata.json" > "$out/debug-evidence.json"
+          python3 - "$out/debug-evidence.json" > "$out/SHA256SUMS" <<'PYTHON'
+          import json, sys
+          with open(sys.argv[1]) as f:
+              apk = json.load(f)["apk"]
+          print(apk["sha256"] + "  " + apk["file"])
+          PYTHON
+          (cd "$apk_dir" && sha256sum -c "$out/SHA256SUMS")
+      - name: Save identity evidence for the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VillaComputer-debug-evidence
+          path: ${{ runner.temp }}/vc-android-evidence/*
+          if-no-files-found: error
+          retention-days: 7
       - name: Save tested debug build
         uses: actions/upload-artifact@v4
         with:
