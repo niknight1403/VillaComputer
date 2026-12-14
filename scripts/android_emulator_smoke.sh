@@ -46,7 +46,9 @@ bash "$(dirname "$0")/prepare_android_emulator_sdk.sh" "$ANDROID_SDK_ROOT" "$RUN
 export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/vc-smoke-avd"
 mkdir -p "$ANDROID_AVD_HOME"
-printf 'no\n' | timeout 60s "$sdk/avdmanager" create avd --name villa-ci-smoke --package "$image"
+printf 'no\n' | timeout 60s "$sdk/avdmanager" create avd --name villa-ci-smoke --package "$image" > "$out/avdmanager.log" 2>&1 || {
+  tail -40 "$out/avdmanager.log"; exit 1;
+}
 emulator="$ANDROID_SDK_ROOT/emulator/emulator"
 "$emulator" -avd villa-ci-smoke -port 5554 -accel on -gpu swiftshader_indirect \
   -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -partition-size 2048 \

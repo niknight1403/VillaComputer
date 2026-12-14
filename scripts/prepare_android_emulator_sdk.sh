@@ -29,6 +29,23 @@ timeout 15s "$sdk_root/platform-tools/adb" version
 download_and_unpack "$base/emulator-linux_x64-16970787.zip" \
   a4405349d8a9c52136ab7861e5331dc40e85574bd91cb8889a298a2ff4c52e26 "$sdk_root" emulator
 timeout 15s "$sdk_root/emulator/emulator" -version
+# Direct Google archives omit the registration normally written by sdkmanager.
+# Keep this metadata tied to the exact verified emulator revision above.
+grep -Fx 'Pkg.Revision=37.3.10' "$sdk_root/emulator/source.properties"
+if [[ ! -e "$sdk_root/emulator/package.xml" ]]; then
+  cat > "$sdk_root/emulator/package.xml" <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<common:repository xmlns:common="http://schemas.android.com/repository/android/common/01"
+                   xmlns:generic="http://schemas.android.com/repository/android/generic/01"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <localPackage path="emulator" obsolete="false">
+    <type-details xsi:type="generic:genericDetailsType"/>
+    <revision><major>37</major><minor>3</minor><micro>10</micro></revision>
+    <display-name>Android Emulator</display-name>
+  </localPackage>
+</common:repository>
+XML
+fi
 download_and_unpack "$base/sys-img/google_apis/x86_64-34_r14.zip" \
   783a40134baf4f3012d4464fbe1571b1612a0dbd2e7a44d14bd8328923443833 "$image_dir" x86_64
 grep -Fx 'AndroidVersion.ApiLevel=34' "$image_dir/x86_64/source.properties"
