@@ -49,6 +49,13 @@ jobs:
           cache: gradle
       - working-directory: villacomputer/android
         run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
+      - name: Save backend connection test results
+        uses: actions/upload-artifact@v4
+        with:
+          name: VillaComputer-connection-test-results
+          path: villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.BackendHealth*.xml
+          if-no-files-found: error
+          retention-days: 7
       - name: Save tested debug build
         uses: actions/upload-artifact@v4
         with:

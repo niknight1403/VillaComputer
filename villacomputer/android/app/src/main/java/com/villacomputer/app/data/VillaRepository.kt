@@ -81,6 +81,8 @@ class VillaRepository(private val db: VillaLocalDatabase) {
             RepoResult.Live(h, message = backendHealthSummary(h))
         } catch (e: CancellationException) {
             throw e
+        } catch (e: HealthReplyFailure) {
+            RepoResult.Error(e.message ?: "Serverantwort konnte nicht geprüft werden.")
         } catch (e: IllegalArgumentException) {
             RepoResult.Error("Verbindungstest fehlgeschlagen. Prüfe die HTTPS-Adresse und die Serverantwort.")
         } catch (e: Exception) {
