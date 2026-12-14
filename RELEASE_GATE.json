@@ -1,50 +1,38 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "productVersion": "1.0",
   "targetVersion": "2.0.0",
+  "versionDecision": "Not bumped. versionCode 1 / versionName 1.0 in villacomputer/android/app/build.gradle.kts is the honest version: no signed release, no verified deployment, no live provider runtime. Raising it to 2.0.0 would advertise capability the evidence does not support.",
   "releaseName": "Quantum Compute Infinity",
+  "auditedCommit": "9387388997bf751a001108b27af2004cd813c7de",
+  "auditedAt": "2026-12-14",
   "status": "BLOCKED",
   "releaseAllowed": false,
   "gates": [
     {
-      "id": "security-audit",
-      "status": "BLOCKED",
-      "reason": "Verify legacy account cleanup, shared worker key rotation, role isolation and production file protections."
-    },
-    {
       "id": "backend-runtime-tests",
       "status": "VERIFIED",
-      "reason": "Local PHP/SQLite diagnostics integration passed twice. Production deployment remains unverified."
+      "reason": "run_all.sh ALL GREEN (82 assertions) and tests/compute.py exit 0 in both shared-key and per-device-key modes, on PHP 8.4.28 with pdo_sqlite."
+    },
+    {
+      "id": "worker-tests",
+      "status": "VERIFIED",
+      "reason": "python3 -m unittest discover -s worker: 9 tests, OK."
+    },
+    {
+      "id": "backend-source-parity",
+      "status": "VERIFIED",
+      "reason": "diff -qr --exclude=data --exclude=tests between backend/site and backend/work reports no differences."
+    },
+    {
+      "id": "android-build",
+      "status": "VERIFIED",
+      "reason": "gradlew assembleDebug succeeded with OpenJDK 21 and Android SDK 35; APK 18861552 bytes, minSdk 26, targetSdk 35."
     },
     {
       "id": "android-tests",
-      "status": "BLOCKED",
-      "reason": "Consult GitHub Actions for the current build. Device acceptance remains pending."
-    },
-    {
-      "id": "database-backup-restore",
-      "status": "NOT_RUN",
-      "reason": "No migration planned or exercised; live DB content was intentionally not retained in the working tree."
-    },
-    {
-      "id": "live-worker-acceptance",
-      "status": "BLOCKED",
-      "reason": "Local Python worker registration and diagnostics tested. No production worker verified."
-    },
-    {
-      "id": "live-llm-inference",
-      "status": "BLOCKED",
-      "reason": "No provider configured; no live inference attempted."
-    },
-    {
-      "id": "production-hosting-verification",
-      "status": "BLOCKED",
-      "reason": "Effective Nginx/host configuration and deployment access unavailable."
-    },
-    {
-      "id": "signed-release-artifact",
-      "status": "NOT_RUN",
-      "reason": "Archive contained an unsigned APK only; no signing credentials supplied or requested."
+      "status": "VERIFIED",
+      "reason": "gradlew testDebugUnitTest: 11 Robolectric tests, 0 failures. Instrumented device tests do not exist, so device acceptance is still unproven."
     },
     {
       "id": "web-audit-typecheck",
@@ -52,9 +40,49 @@
       "reason": "pnpm exec tsc --noEmit passed."
     },
     {
+      "id": "web-production-build",
+      "status": "VERIFIED",
+      "reason": "pnpm install --frozen-lockfile and next build both pass. A reproducible npm-path failure (broken @github/mini-throttle@2.2.0 tarball) was fixed by pinning 2.1.1."
+    },
+    {
       "id": "web-audit-preview",
       "status": "VERIFIED",
-      "reason": "Responsive preview inspected at 360x477 and 1280x800."
+      "reason": "tests/mobile-smoke.cjs PASS at 320x640, 375x812, 430x932, 844x390 and 1440x900 against the production build."
+    },
+    {
+      "id": "security-audit",
+      "status": "PARTIAL",
+      "reason": "Local source review is current and corrected. Still unproven: legacy raw-token cleanup in the live database, shared worker key removal, refresh-token rotation, device revocation, and effective production file protections."
+    },
+    {
+      "id": "database-backup-restore",
+      "status": "NOT_RUN",
+      "reason": "No live database or backup was available; no migration was performed."
+    },
+    {
+      "id": "live-worker-acceptance",
+      "status": "BLOCKED",
+      "reason": "All worker evidence is loopback. No worker has been enrolled from a separate host over TLS against a deployed backend."
+    },
+    {
+      "id": "live-llm-inference",
+      "status": "BLOCKED",
+      "reason": "No provider credential and no Ollama instance. Inference is reported as NOT_CONFIGURED, never simulated."
+    },
+    {
+      "id": "production-hosting-verification",
+      "status": "BLOCKED",
+      "reason": "The deployed host, its Nginx/PHP-FPM rules and TLS termination were unreachable from this workspace."
+    },
+    {
+      "id": "signed-release-artifact",
+      "status": "NOT_RUN",
+      "reason": "No signing key or keystore was supplied. Only an unsigned debug APK exists."
+    },
+    {
+      "id": "ci-verification-of-this-change",
+      "status": "NOT_RUN",
+      "reason": "The audit workspace had no push access to the repository, so GitHub Actions has not run against these commits yet. The same commands were executed locally with the same toolchain majors."
     }
   ]
 }
