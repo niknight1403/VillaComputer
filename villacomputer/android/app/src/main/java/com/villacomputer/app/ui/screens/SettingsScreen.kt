@@ -188,13 +188,7 @@ fun SettingsScreen(
         item { SectionHeader(title = "API-VERBINDUNG & LOKALER SQLITE-CACHE") }
         item {
             CompactCard {
-                OutlinedTextField(
-                    value = apiUrlInput,
-                    onValueChange = { apiUrlInput = it },
-                    label = { Text("VillaComputer Backend-URL (HTTPS)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                BackendAddressField(apiUrlInput) { apiUrlInput = it }
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = deviceNameInput,
