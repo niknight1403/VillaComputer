@@ -1,12 +1,15 @@
 package com.villacomputer.app
 
-import com.sun.net.httpserver.HttpServer
 import com.villacomputer.app.data.ApiClient
 import com.villacomputer.app.data.HealthReplyFailure
 import com.villacomputer.app.data.readBackendHealth
-import java.net.InetSocketAddress
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.Proxy
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -50,31 +53,46 @@ class BackendHealthHttpTest {
         }
     }
 
+    private fun send(socket: Socket, status: String, extraHeader: String = "") {
+        socket.soTimeout = 3000
+        val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
+        while (true) {
+            val line = input.readLine() ?: error("No complete HTTP request")
+            if (line.isEmpty()) break
+        }
+        val response = "HTTP/1.1 $status\r\nContent-Length: 0\r\nConnection: close\r\n$extraHeader\r\n"
+        socket.getOutputStream().apply {
+            write(response.toByteArray(Charsets.US_ASCII))
+            flush()
+        }
+    }
+
     @Test fun actualLoopbackRedirectDoesNotTriggerSecondRequest() {
-        val targetRequests = AtomicInteger()
-        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.createContext("/health") { exchange ->
-            exchange.responseHeaders.add("Location", "/target")
-            exchange.sendResponseHeaders(302, -1)
-            exchange.close()
-        }
-        server.createContext("/target") { exchange ->
-            targetRequests.incrementAndGet()
-            exchange.sendResponseHeaders(200, -1)
-            exchange.close()
-        }
-        server.start()
+        val executor = Executors.newSingleThreadExecutor()
         try {
-            // HTTP here only exercises OkHttp's redirect policy on a real local fixture.
-            val req = Request.Builder().url("http://127.0.0.1:${server.address.port}/health").build()
-            ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY).build().newCall(req).execute().use {
-                assertEquals(302, it.code)
-                val failure = assertThrows(HealthReplyFailure::class.java) { readBackendHealth(it) }
-                assertTrue(failure.message.orEmpty().contains("leitet weiter"))
+            ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 3000
+                val secondRequest = executor.submit<Boolean> {
+                    server.accept().use { send(it, "302 Found", "Location: /target\r\n") }
+                    server.soTimeout = 1000
+                    try {
+                        server.accept().use { send(it, "200 OK") }
+                        true
+                    } catch (e: SocketTimeoutException) {
+                        false
+                    }
+                }
+                // Plain HTTP only in a local fixture; production healthRequest requires HTTPS.
+                val req = Request.Builder().url("http://127.0.0.1:${server.localPort}/health").build()
+                ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY).build().newCall(req).execute().use {
+                    assertEquals(302, it.code)
+                    val failure = assertThrows(HealthReplyFailure::class.java) { readBackendHealth(it) }
+                    assertTrue(failure.message.orEmpty().contains("leitet weiter"))
+                }
+                assertFalse(secondRequest.get(5, TimeUnit.SECONDS))
             }
-            assertEquals(0, targetRequests.get())
         } finally {
-            server.stop(0)
+            executor.shutdownNow()
         }
     }
 }
