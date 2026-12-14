@@ -1,4 +1,5 @@
 """Integration with an isolated PHP server, actual SQLite and Python worker."""
+import argparse
 import http.client
 import json
 import os
@@ -15,9 +16,9 @@ import time
 root = Path(__file__).resolve().parents[1]
 
 
-def run(directory, shared):
+def run(directory, shared, source_site):
     site = Path(directory) / 'site'
-    shutil.copytree(root / 'villacomputer/backend/site', site, ignore=shutil.ignore_patterns('data'))
+    shutil.copytree(source_site, site, ignore=shutil.ignore_patterns('data'))
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         address = '127.0.0.1:%d' % sock.getsockname()[1]
@@ -254,6 +255,9 @@ def run(directory, shared):
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--site', type=Path, default=root / 'villacomputer/backend/site')
+    args = parser.parse_args()
     for shared in (False, True):
         with tempfile.TemporaryDirectory() as directory:
-            run(directory, shared)
+            run(directory, shared, args.site)
