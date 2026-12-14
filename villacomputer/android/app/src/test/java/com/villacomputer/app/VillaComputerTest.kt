@@ -82,6 +82,29 @@ class VillaComputerTest {
     }
 
     @Test
+    fun syncAcknowledgementOnlyRemovesCurrentRowsFromItsOwnBatch() {
+        val context = RuntimeEnvironment.getApplication()
+        VillaLocalDatabase(context).use { db ->
+            fun enqueue(id: String) = db.enqueueMutation("/api/v1/jobs/action", """{"action":"pause"}""", "Test", id)
+            val sent = enqueue("sent")
+            val unconfirmed = enqueue("unconfirmed")
+            val later = enqueue("queued-later")
+            val batch = listOf(sent, unconfirmed)
+            assertEquals(0, db.acknowledgeSyncBatch(batch, emptyList()))
+            assertEquals(0, db.acknowledgeSyncBatch(batch, listOf("queued-later", "unknown")))
+            assertEquals(listOf(sent, unconfirmed, later), db.getPendingMutations())
+
+            assertEquals(1, db.acknowledgeSyncBatch(batch, listOf("sent", "sent", "queued-later", "unknown")))
+            assertEquals(listOf(unconfirmed, later), db.getPendingMutations())
+
+            val newer = enqueue("sent")
+            assertNotEquals(sent.id, newer.id)
+            assertEquals(0, db.acknowledgeSyncBatch(batch, listOf("sent")))
+            assertEquals(listOf(unconfirmed, later, newer), db.getPendingMutations())
+        }
+    }
+
+    @Test
     fun apiRouteUrlBuildsCorrectly() {
         val url = ApiClient.buildRouteUrl("https://villacomputer-api-production.up.railway.app/", "/api/v1/state")
         assertEquals("https://villacomputer-api-production.up.railway.app/api.php?route=%2Fapi%2Fv1%2Fstate", url)
