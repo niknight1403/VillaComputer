@@ -108,7 +108,7 @@ def run(directory, shared, source_site, worker_path):
         assert receipt['ok'] is True and receipt['status'] == 'queued' and receipt['id'] > 0
         queued = call('compute/status', token=token)['jobs'][0]
         assert queued['id'] == receipt['id'] and queued['status'] == 'queued'
-        assert queued['output'] is None and not queued['worker']
+        assert queued['output'] == '' and not queued['worker']
         subprocess.run(cli + ['--once'], check=True, env=env, timeout=15)
         status = call('compute/status', token=token)
         assert status['workers'][0]['access'] == 'individual'
@@ -206,7 +206,7 @@ def run(directory, shared, source_site, worker_path):
         assert retry['id'] == claim['id'] and retry['lease'] != claim['lease']
         running = call('compute/status', token=token)['jobs'][0]
         assert running['id'] == retry['id'] and running['status'] == 'running'
-        assert running['worker'] == 'paired' and running['output'] is None
+        assert running['worker'] == 'paired' and running['output'] == ''
         call('compute/result', dict(late, lease=retry['lease'], output='retried'), final_key)
         call('compute/revoke', identity, token)
         call('compute/heartbeat', pulse, rotated, 401)
