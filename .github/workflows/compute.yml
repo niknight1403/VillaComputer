@@ -17,6 +17,24 @@ jobs:
           python3 -B -m unittest discover -s worker
           python3 -B -m unittest discover -s tests -p 'test_*.py' -v
           python3 tests/compute.py
+      - name: Verify the exact packaged PHP site
+        run: |
+          stage="$(mktemp -d)"
+          mkdir -p "$RUNNER_TEMP/vc-package"
+          out="$RUNNER_TEMP/vc-package"
+          python3 -B scripts/build_backend_bundle.py "$GITHUB_SHA" "$out/VillaComputer-site.zip"
+          python3 -B scripts/build_backend_bundle.py "$GITHUB_SHA" "$stage/rebuilt.zip"
+          cmp "$out/VillaComputer-site.zip" "$stage/rebuilt.zip"
+          (cd "$out" && sha256sum VillaComputer-site.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+          python3 -m zipfile -e "$out/VillaComputer-site.zip" "$stage/extracted"
+          python3 tests/compute.py --site "$stage/extracted/site"
+      - name: Save verified PHP site
+        uses: actions/upload-artifact@v4
+        with:
+          name: VillaComputer-site
+          path: ${{ runner.temp }}/vc-package/*
+          if-no-files-found: error
+          retention-days: 7
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 22
