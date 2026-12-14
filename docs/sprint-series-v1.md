@@ -84,9 +84,23 @@ Ein Compose-Layouttest prüft bei 280 dp und großer Schrift Anordnung,
 Bedienflächen und die Semantik des Statusbereichs. Ein zweiter Test prüft,
 dass eine laufende Prüfung nicht erneut gestartet werden kann.
 
+Nachweis 006: [PR #24](https://github.com/niknight1403/VillaComputer/pull/24),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49299563678).
+Zwei Layouttests zusätzlich zu sechs Verbindungstests im XML bestätigt,
+beide Main-Jobs und der Debug-APK-Build grün.
+
+## 007 – Serveradresse einfacher bearbeiten
+
+Ein kurzer Feldtitel lässt mehr Platz bei großer Schrift. Ein eigener
+Hinweis erklärt das benötigte Adressformat. Die Android-Tastatur ist auf
+URLs eingestellt und korrigiert Hostnamen nicht automatisch. „Weiter“
+wechselt lediglich zum Gerätenamen: Speichern und Verbindungstest erfolgen weiterhin
+erst nach Betätigung der gesonderten Schaltfläche.
+
 ## Nächster Kandidat
 
-007: Lesbarkeit der Serveradresse und Tastaturbedienung beim Bearbeiten verbessern.
+008: Bei ungültigen Serveradressen vor dem Speichern einen klaren lokalen
+Hinweis geben, ohne eine Anfrage zu senden oder eine bestehende Adresse zu ersetzen.
 
 Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
 und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.
