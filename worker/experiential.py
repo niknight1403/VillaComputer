@@ -1,14 +1,19 @@
-"""Experiential free-only gateway. No dependencies, redirects or paid fallback."""
+"""Experiential gateway: free by default, explicit Astra credits route."""
 import argparse
 import http.client
 import json
+import math
 import os
 import re
 import sys
 import time
+from urllib.parse import urlsplit
 
-HOST = "api.experientiallabs.ai"
-PREFERRED = "gpt-6.3-astra:free"
+BASE_URL = "https://api.experientiallabs.ai/v1"
+HOST = urlsplit(BASE_URL).hostname
+CREDIT_MODEL = "gpt-6.3-astra"
+CREDIT_ROUTES_PATH = "/api/models/" + CREDIT_MODEL + "/providers"
+PREFERRED = CREDIT_MODEL + ":free"
 PRICE_FIELDS = ("input", "output", "cached_input", "cache_write")
 MAX_RESPONSE = 1024 * 1024
 
@@ -58,10 +63,11 @@ class ExperientialGateway:
         self.catalog = {}
         self.catalog_until = 0
         self.halted = False
+        self.allow_credits = os.environ.get("VC_EXPLABS_ALLOW_CREDITS") == "1"
 
     def request(self, method, path, body=None, stream=False, on_delta=None):
         # Fixed origin, default verified TLS, no redirect or proxy handling.
-        if path not in ("/v1/models", "/api/v1/credits", "/v1/chat/completions"):
+        if path not in ("/v1/models", "/api/v1/credits", "/v1/chat/completions", CREDIT_ROUTES_PATH):
             raise GatewayError("INVALID_GATEWAY_PATH")
         conn = http.client.HTTPSConnection(HOST, timeout=12)
         headers = {"Authorization": "Bearer " + self.key,
@@ -78,6 +84,7 @@ class ExperientialGateway:
                 if "text/event-stream" not in reply.getheader("Content-Type", "").lower():
                     raise GatewayError("EXPLABS_INVALID_STREAM")
                 content, calls, finish, usage = [], {}, None, None
+                provider = None
                 total = 0
                 done = False
                 event = []
@@ -102,6 +109,8 @@ class ExperientialGateway:
                     chunk = json.loads(data)
                     if not isinstance(chunk, dict) or "error" in chunk:
                         raise GatewayError("EXPLABS_STREAM_ERROR")
+                    if isinstance(chunk.get("provider"), str):
+                        provider = chunk["provider"]
                     if isinstance(chunk.get("usage"), dict):
                         usage = chunk["usage"]
                     for choice in chunk.get("choices", []):
@@ -129,7 +138,7 @@ class ExperientialGateway:
                     raise GatewayError("EXPLABS_INCOMPLETE_STREAM")
                 return {"choices": [{"message": {"content": "".join(content),
                          "tool_calls": [calls[i] for i in sorted(calls)]},
-                         "finish_reason": finish}], "usage": usage}
+                         "finish_reason": finish}], "usage": usage, "provider": provider}
             raw = reply.read(MAX_RESPONSE + 1)
             if len(raw) > MAX_RESPONSE:
                 raise GatewayError("EXPLABS_RESPONSE_TOO_LARGE")
@@ -176,7 +185,21 @@ class ExperientialGateway:
                 [m for m in self.models if m in catalog],
                 "quota": quota, "inference_verified": False}
 
-    def complete(self, messages, model=None, stream=False, tools=None, on_delta=None):
+    def credit_route(self):
+        """Read the account's active platform deployment; never choose BYOK."""
+        rows = self.request("GET", CREDIT_ROUTES_PATH).get("providers")
+        if not isinstance(rows, list):
+            raise GatewayError("EXPLABS_INVALID_CREDIT_ROUTES")
+        for row in rows:
+            if (isinstance(row, dict) and row.get("provider") == "experiential_cloud"
+                    and isinstance(row.get("id"), str) and not row["id"].startswith("byok:")
+                    and all(k in row and row[k] is None for k in
+                            ("provider_connection_id", "connection_alias", "base_url", "owning_org_id"))
+                    and isinstance(row.get("route_id"), str) and row["route_id"]):
+                return row["route_id"]
+        raise GatewayError("NO_ACTIVE_PLATFORM_CREDIT_ROUTE")
+
+    def complete(self, messages, model=None, stream=False, tools=None, on_delta=None, max_tokens=1024):
         if self.halted:
             raise GatewayError("EXPLABS_BUDGET_CIRCUIT_OPEN")
         if (not isinstance(messages, list) or not 1 <= len(messages) <= 32
@@ -191,18 +214,35 @@ class ExperientialGateway:
         if tools is not None and (not isinstance(tools, list) or not 1 <= len(tools) <= 8
                 or len(json.dumps(tools).encode()) > 6000):
             raise GatewayError("INVALID_TOOL_SCHEMA")
-        if model is not None and model not in self.models:
+        if type(max_tokens) is not int or not 1 <= max_tokens <= 1024:
+            raise GatewayError("INVALID_OUTPUT_CAP")
+        credits = model == CREDIT_MODEL and self.allow_credits
+        if model is not None and model not in self.models and not credits:
             raise GatewayError("MODEL_NOT_IN_FREE_ALLOWLIST")
-        catalog = self.discover()
-        order = ([model] if model else []) + [m for m in self.models if m != model]
-        candidates = [m for m in order if m in catalog and
-                      self.cooldown.get(m, 0) <= time.monotonic() and
-                      (tools is None or catalog[m].get("supports_tools") is True)]
+        credit_pin = None
+        if credits:
+            models = self.request("GET", "/v1/models").get("data")
+            if not isinstance(models, list) or not any(
+                    isinstance(row, dict) and row.get("id") == CREDIT_MODEL for row in models):
+                raise GatewayError("ASTRA_CREDIT_MODEL_NOT_AVAILABLE")
+            credit_pin = self.credit_route()
+            candidates = [CREDIT_MODEL]
+        else:
+            catalog = self.discover()
+            order = ([model] if model else []) + [m for m in self.models if m != model]
+            candidates = [m for m in order if m in catalog and
+                          self.cooldown.get(m, 0) <= time.monotonic() and
+                          (tools is None or catalog[m].get("supports_tools") is True)]
         if not candidates:
             raise GatewayError("NO_VERIFIED_FREE_ROUTE")
         last = None
         for route in candidates[:2]:
-            body = {"model": route, "messages": messages, "max_tokens": 1024}
+            body = {"model": route, "messages": messages, "max_tokens": max_tokens}
+            if credits:
+                body["gateway"] = {
+                    "retry": {"max_attempts_per_route": 1, "max_total_attempts": 1},
+                    "routing": {"route_id": credit_pin, "allow_fallbacks": False},
+                }
             if stream:
                 body["stream"] = True
                 body["stream_options"] = {"include_usage": True}
@@ -212,6 +252,8 @@ class ExperientialGateway:
                 reply = self.request("POST", "/v1/chat/completions", body, stream, on_delta)
             except GatewayError as error:
                 last = error
+                if credits:
+                    raise  # no retries or free/paid model substitutions on this lane
                 if error.status in (402, 401, 403):
                     # Account/billing/auth failure: stop rather than hunt for a bypass.
                     self.cooldown[route] = time.monotonic() + 900
@@ -233,16 +275,22 @@ class ExperientialGateway:
                 raise GatewayError("EXPLABS_INVALID_COMPLETION") from None
             usage = reply.get("usage")
             cost = usage.get("cost") if isinstance(usage, dict) else None
-            if not isinstance(usage, dict) or type(cost) not in (int, float):
+            if (not isinstance(usage, dict) or type(cost) not in (int, float)
+                    or not math.isfinite(cost) or cost < 0):
                 self.halted = True
                 raise GatewayError("EXPLABS_COST_UNVERIFIED")
-            if cost != 0 or usage.get("is_byok") is True:
+            if credits and usage.get("is_byok") is not False:
+                self.halted = True
+                raise GatewayError("PLATFORM_CREDIT_USAGE_UNVERIFIED")
+            if (not credits and cost != 0) or usage.get("is_byok") is True:
                 self.halted = True
                 raise GatewayError("EXPLABS_UNEXPECTED_COST")
             result = {"provider": "experiential", "model": route,
                       "content": text, "tool_calls": calls,
                       "finish_reason": choice.get("finish_reason"),
                       "reported_cost_usd": cost,
+                      "billing_mode": "experiential_credits" if credits else "free_only",
+                      "upstream_provider": reply.get("provider"),
                       "usage": {k: usage[k] for k in ("prompt_tokens", "completion_tokens", "total_tokens")
                                 if isinstance(usage, dict) and type(usage.get(k)) is int}}
             if len(json.dumps(result).encode()) > 12000:
@@ -257,12 +305,22 @@ def main():
     mode.add_argument("--health", action="store_true")
     mode.add_argument("--probe", action="store_true")
     mode.add_argument("--stream", action="store_true")
+    mode.add_argument("--credits-probe", action="store_true", help="one explicit Astra credits completion")
     args = parser.parse_args()
     try:
         gateway = ExperientialGateway()
-        result = gateway.health() if args.health else gateway.complete(
-            [{"role": "user", "content": "Hello"}], stream=args.stream,
-            on_delta=(lambda d: print(json.dumps(d), flush=True)) if args.stream else None)
+        if args.credits_probe:
+            result = gateway.complete(
+                [{"role": "user", "content": "Reply with a short greeting."}],
+                model=CREDIT_MODEL, max_tokens=128)
+            if (not isinstance(result["content"], str) or not result["content"].strip()
+                    or any(k not in result["usage"] for k in
+                           ("prompt_tokens", "completion_tokens", "total_tokens"))):
+                raise GatewayError("LIVE_CREDIT_ACCEPTANCE_INCOMPLETE")
+        else:
+            result = gateway.health() if args.health else gateway.complete(
+                [{"role": "user", "content": "Hello"}], stream=args.stream,
+                on_delta=(lambda d: print(json.dumps(d), flush=True)) if args.stream else None)
         print(json.dumps(result, ensure_ascii=False))
         return 0
     except GatewayError as error:

@@ -27,9 +27,49 @@ class GatewayTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.gw = ExperientialGateway()
+        self.gw.allow_credits = False
         self.msg = [{"role": "user", "content": "Hello"}]
         self.reply = {"choices": [{"message": {"content": "Hi"}, "finish_reason": "stop"}],
                       "usage": {"cost": 0, "total_tokens": 2}}
+
+    def test_credit_lane_is_explicit_and_never_falls_back(self):
+        self.gw.allow_credits = True
+        platform = {"id": "public", "provider": "experiential_cloud",
+                    "provider_connection_id": None, "connection_alias": None,
+                    "base_url": None, "owning_org_id": None, "route_id": "platform-test"}
+        byok = dict(platform, id="byok:private", route_id="private-test")
+        reply = dict(self.reply, provider="experiential_cloud",
+                     usage={"cost": 0.001, "is_byok": False, "total_tokens": 2})
+        tool = {"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [{"id": "gpt-6.3-astra"}]},
+                {"providers": [byok, platform]}, reply]) as req:
+            result = self.gw.complete(self.msg, "gpt-6.3-astra", stream=True, tools=[tool])
+            body = req.call_args.args[2]
+            self.assertEqual(body["model"], "gpt-6.3-astra")
+            self.assertEqual(body["tools"], [tool])
+            self.assertEqual(body["stream_options"], {"include_usage": True})
+            self.assertEqual(body["gateway"]["routing"],
+                             {"route_id": "platform-test", "allow_fallbacks": False})
+            self.assertEqual(body["gateway"]["retry"]["max_total_attempts"], 1)
+            self.assertEqual(result["reported_cost_usd"], 0.001)
+            self.assertEqual(result["billing_mode"], "experiential_credits")
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [{"id": "gpt-6.3-astra"}]},
+                {"providers": [platform]}, GatewayError("rate", 429)]) as req:
+            with self.assertRaises(GatewayError):
+                self.gw.complete(self.msg, "gpt-6.3-astra")
+            self.assertEqual(req.call_count, 3)
+
+    def test_credit_route_refuses_private_provider(self):
+        self.gw.allow_credits = True
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [{"id": "gpt-6.3-astra"}]},
+                {"providers": [{"id": "byok:key", "provider": "experiential_cloud",
+                                "route_id": "private"}]}]) as req:
+            with self.assertRaisesRegex(GatewayError, "NO_ACTIVE_PLATFORM_CREDIT_ROUTE"):
+                self.gw.complete(self.msg, "gpt-6.3-astra")
+            self.assertEqual(req.call_count, 2)
 
     def test_strict_prices(self):
         self.assertTrue(free_model(row()))
