@@ -26,7 +26,7 @@ internal fun BackendAddressField(value: String, onChange: (String) -> Unit) {
             keyboardType = KeyboardType.Uri,
             imeAction = ImeAction.Done,
         ),
-        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus(force = true) }),
         modifier = Modifier.fillMaxWidth().testTag("backend-address"),
     )
 }
