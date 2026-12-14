@@ -266,5 +266,19 @@ Ohne Anmeldung muss die App den Grund anzeigen und die lokale
 Sync-Warteschlange leer lassen. Der Test bleibt im Flugmodus; er nimmt
 keine Anmeldung vor und prüft keinen produktiven Sync-Lauf.
 
+Nachweis 018: [PR #39](https://github.com/niknight1403/VillaComputer/pull/39),
+[SDK-Reparatur #40](https://github.com/niknight1403/VillaComputer/pull/40),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49395678514).
+Der separat gehashte Emulatorbeleg bestätigt fehlende Anmeldung und eine
+leere Warteschlange.
+
+## 019 – Lokale Warteschlange bei Wiederholung erhalten
+
+Ein wiederholt eingereichter, identischer Auftrag behält seine Position,
+seine bisherigen Versuche und den letzten Fehler. Dieselbe Auftrags-ID
+mit anderem Inhalt wird nicht überschrieben. Der SQLite-Regressionscheck
+schließt und öffnet die Datenbank neu und prüft, dass nur eine bestätigte
+Auftrags-ID entfernt wird. Keine Serveranfrage und kein Live-Auftrag.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

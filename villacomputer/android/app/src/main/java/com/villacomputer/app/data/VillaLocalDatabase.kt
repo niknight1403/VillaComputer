@@ -202,33 +202,48 @@ class VillaLocalDatabase(context: Context) : SQLiteOpenHelper(
             put("created_at", now)
             put("last_error", "")
         }
-        val rowId = writableDatabase.insertWithOnConflict("sync_queue", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
-        return SyncQueueItem(rowId, mutationId, endpoint, payloadJson, descriptionDe, "PENDING", 0, now, "")
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val rowId = db.insertWithOnConflict("sync_queue", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            val queued = if (rowId != -1L) {
+                SyncQueueItem(rowId, mutationId, endpoint, payloadJson, descriptionDe, "PENDING", 0, now, "")
+            } else {
+                db.rawQuery(
+                    "SELECT $QUEUE_COLUMNS FROM sync_queue WHERE client_mutation_id = ?",
+                    arrayOf(mutationId),
+                ).use { cursor ->
+                    check(cursor.moveToFirst()) { "Lokaler Auftrag konnte nicht gespeichert werden." }
+                    val prior = cursor.toQueueItem()
+                    require(prior.endpoint == endpoint && prior.payloadJson == payloadJson) {
+                        "Die lokale Auftrags-ID gehört bereits zu einem anderen Auftrag."
+                    }
+                    prior
+                }
+            }
+            db.setTransactionSuccessful()
+            return queued
+        } finally {
+            db.endTransaction()
+        }
     }
 
-    fun getPendingMutations(): List<SyncQueueItem> {
-        val list = mutableListOf<SyncQueueItem>()
-        readableDatabase.rawQuery(
-            "SELECT id, client_mutation_id, endpoint, payload_json, description_de, status, retry_count, created_at, last_error FROM sync_queue ORDER BY id ASC",
-            null,
-        ).use { c ->
-            while (c.moveToNext()) {
-                list.add(
-                    SyncQueueItem(
-                        id = c.getLong(0),
-                        clientMutationId = c.getString(1),
-                        endpoint = c.getString(2),
-                        payloadJson = c.getString(3),
-                        descriptionDe = c.getString(4),
-                        status = c.getString(5),
-                        retryCount = c.getInt(6),
-                        createdAt = c.getLong(7),
-                        lastError = c.getString(8),
-                    )
-                )
-            }
-        }
-        return list
+    private fun android.database.Cursor.toQueueItem() = SyncQueueItem(
+        id = getLong(0),
+        clientMutationId = getString(1),
+        endpoint = getString(2),
+        payloadJson = getString(3),
+        descriptionDe = getString(4),
+        status = getString(5),
+        retryCount = getInt(6),
+        createdAt = getLong(7),
+        lastError = getString(8),
+    )
+
+    fun getPendingMutations(): List<SyncQueueItem> = readableDatabase.rawQuery(
+        "SELECT $QUEUE_COLUMNS FROM sync_queue ORDER BY id ASC", null,
+    ).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.toQueueItem()) }
     }
 
     fun markMutationFailed(mutationId: String, error: String) {
@@ -270,6 +285,8 @@ class VillaLocalDatabase(context: Context) : SQLiteOpenHelper(
     companion object {
         private const val DB_NAME = "villacomputer_offline.db"
         private const val DB_VERSION = 1
+        private const val QUEUE_COLUMNS =
+            "id, client_mutation_id, endpoint, payload_json, description_de, status, retry_count, created_at, last_error"
         private const val KEY_SNAPSHOT = "last_state_json"
         private const val KEY_TOKEN = "auth_token"
         private const val KEY_USER = "user_json"
