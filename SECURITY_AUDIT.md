@@ -21,3 +21,13 @@ Legacy raw tokens in an existing production database are not removed by this sou
 
 ## Verification status
 Static source review only. PHP runtime and effective deployment config are unavailable in this environment; no production requests, credential revocations, live inference, or worker operations were performed. Android Gradle tests could not start because Java/JAVA_HOME is unavailable. The web TypeScript check and responsive preview verification passed. Release remains BLOCKED.
+
+## Worker enrollment update
+
+Local PHP and Python integration tests cover expiry, code reuse, key rotation,
+worker identity binding, revocation and rejection of results from obsolete leases.
+A new invitation or revocation returns unfinished diagnostics to the queue.
+Diagnostics may run twice. No remote process termination is implied.
+The optional shared key still authorizes unreserved IDs. Remove it after migration.
+Worker credentials are bearer secrets. Protect the server and worker accounts
+and use TLS. Production configuration and device behavior remain unverified.

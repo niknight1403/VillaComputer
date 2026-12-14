@@ -213,6 +213,9 @@ fun VillaComputerAppRoot(
                     )
                     null -> when (ui.selectedTab) {
                         PrimaryTab.DASHBOARD -> DashboardScreen(
+                            onDiagnostics = vm::queueDiagnostics,
+                            onIntake = vm::setIntake,
+                            onAccess = vm::changeWorkerAccess,
                             ui = ui,
                             onNavigateTab = { vm.selectTab(it) },
                             onOpenSubModule = { vm.openSubModule(it) },

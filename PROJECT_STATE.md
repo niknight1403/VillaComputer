@@ -1,3 +1,7 @@
+# Compute diagnostics update
+
+See README.md for the tested PHP/SQLite/Python diagnostics path and deployment requirements. The following archive audit predates this implementation.
+
 # VillaComputer — verified project state
 
 **Input:** `VillaComputer-Backup.zip`, inspected 2026-12-14. **Release:** the archive reports Android version `1.0` / versionCode `1`; no 2.0 release is supportable yet. **Gate:** BLOCKED.

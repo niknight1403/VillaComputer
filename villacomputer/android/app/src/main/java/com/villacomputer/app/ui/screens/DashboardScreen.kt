@@ -10,6 +10,11 @@ import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import android.os.SystemClock
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -33,7 +38,14 @@ fun DashboardScreen(
     onJobAction: (String, String) -> Unit,
     onOpenAlerts: () -> Unit,
     onRefresh: () -> Unit,
+    onDiagnostics: () -> Unit,
+    onIntake: (String, Boolean) -> Unit,
+    onAccess: suspend (String, Boolean) -> String?,
 ) {
+    val access = remember(ui.user?.id, ui.user?.role) { mutableStateOf<AccessRequest?>(null) }
+    access.value?.let { request ->
+        WorkerAccessDialog(request, onAccess) { access.value = null }
+    }
     val vc = LocalVillaColors.current
     val summary = ui.state.summary
     val activeJobs = ui.state.jobs.filter { it.status == "LÄUFT" || it.status == "PAUSIERT" }.take(3)
@@ -83,8 +95,12 @@ fun DashboardScreen(
             }
         }
 
-        // 2. Cluster Overview Card
         item {
+            WorkerPanel(ui, onRefresh, onDiagnostics, onIntake, { access.value = it }) { onOpenSubModule(SubModule.SETTINGS) }
+        }
+
+        // Only display cluster health if the separate cluster API reports actual nodes.
+        if (summary.nodesTotal > 0) item {
             CompactCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -162,7 +178,7 @@ fun DashboardScreen(
         }
 
         // 3. Live-Metriken Sparklines
-        item {
+        if (summary.nodesTotal > 0) item {
             CompactCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -228,7 +244,7 @@ fun DashboardScreen(
         item {
             CompactCard {
                 val agents = listOf(
-                    Triple("Orchestrator (Hetzner)", ui.state.nodes.firstOrNull { it.type == "HETZNER_MASTER" }?.agentStatus ?: "AKTIV", Icons.Rounded.Hub),
+                    Triple("Orchestrator", ui.state.nodes.firstOrNull { it.type == "HETZNER_MASTER" }?.agentStatus ?: "UNBEKANNT", Icons.Rounded.Hub),
                     Triple("Free-Route-Hunter", ui.state.cascadeProviders.firstOrNull { it.enabled == 1 }?.let { "AKTIV · ${it.name}" } ?: "STANDBY", Icons.AutoMirrored.Rounded.AltRoute),
                     Triple("Checkpoint-Watcher", "${ui.state.checkpoints.size} Gesichert", Icons.Rounded.Save),
                     Triple("Tunnel-Guard (WG/SSH)", "${summary.activeTunnels} Aktiv", Icons.Rounded.VpnKey),
@@ -292,6 +308,111 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenSubModule(SubModule.CHECKPOINTS) },
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkerPanel(
+    ui: VillaUiState,
+    onRefresh: () -> Unit,
+    onDiagnostics: () -> Unit,
+    onIntake: (String, Boolean) -> Unit,
+    onAccess: (AccessRequest) -> Unit,
+    onAccount: () -> Unit,
+) {
+    val vc = LocalVillaColors.current
+    CompactCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Worker & Diagnose", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onRefresh, enabled = !ui.isRefreshing) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Worker aktualisieren", tint = vc.cyan)
+            }
+        }
+        val status = ui.workerStatus
+        when {
+            ui.user?.role != "admin" -> {
+                Text("Für die Rechnerdiagnose ist ein Administratorkonto erforderlich.")
+                TextButton(onClick = onAccount) { Text("Zum Konto") }
+            }
+            !ui.isOnline -> Text(if (ui.isRefreshing) "Verbinde …" else "Keine Verbindung zum Backend.")
+            ui.workerError != null -> Text(ui.workerError, color = vc.amber)
+            status == null -> Text("Warte auf den ersten Worker-Status …")
+            else -> {
+                Text("Stand ${formatClockDe(status.serverTime)}", color = vc.mutedText, fontSize = 12.sp)
+                TextButton(onClick = { onAccess(AccessRequest()) }) { Text("Rechner einladen") }
+                if (status.workers.isEmpty()) Text("Noch kein Rechner verbunden. Aufträge bleiben in der Warteschlange.")
+                // Anchor to the server clock. Readings expire even when polling is disabled.
+                val received = ui.workerReceivedMs
+                fun serverNow() = status.serverTime + (SystemClock.elapsedRealtime() - received) / 1000L
+                val clock = produceState(serverNow(), received) {
+                    do {
+                        value = serverNow()
+                        delay(1000L)
+                    } while (value < status.serverTime + 60L)
+                }
+                val now = maxOf(clock.value, serverNow())
+                status.workers.forEach { node ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(node.worker, fontWeight = FontWeight.SemiBold)
+                    val accessLabel = when (node.access) {
+                        "shared" -> "Gemeinsamer Zugang"
+                        "individual" -> "Eigener Zugang"
+                        "invited" -> "Einladung ausstehend"
+                        "revoked" -> "Zugang widerrufen"
+                        else -> null
+                    }
+                    if (accessLabel != null) {
+                        Text(accessLabel, fontSize = 13.sp)
+                        Row {
+                            TextButton(onClick = { onAccess(AccessRequest(node.worker)) }) { Text("Neu einladen") }
+                            if (node.access != "revoked") {
+                                TextButton(onClick = { onAccess(AccessRequest(node.worker, revoke = true)) }) {
+                                    Text("Widerrufen", color = vc.red)
+                                }
+                            }
+                        }
+                    }
+                    if (!node.acceptsJobs || node.lastSeen <= 0L) return@forEach
+                    OutlinedButton(
+                        onClick = { node.paused?.let { onIntake(node.worker, !it) } },
+                        enabled = node.paused != null && ui.updatingWorker == null,
+                    ) {
+                        Text(when {
+                            ui.updatingWorker == node.worker -> "Ändere Auftragsannahme …"
+                            node.paused == null -> "Steuerung nicht verfügbar"
+                            node.paused == true -> "Auftragsannahme fortsetzen"
+                            else -> "Auftragsannahme pausieren"
+                        })
+                    }
+                    Text("${node.cpuCount} CPUs · ${node.memoryMb} MiB RAM", fontSize = 13.sp)
+                    node.usageLabel(now)?.let { usage ->
+                        Text(usage, color = vc.cyan, fontSize = 13.sp)
+                    }
+                    Text("Letzte Meldung ${formatRelativeDe(node.lastSeen)}", color = vc.mutedText, fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onDiagnostics,
+                    enabled = !ui.submittingDiagnostics,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                ) {
+                    Text(if (ui.submittingDiagnostics) "Sende …" else "Diagnose einreihen")
+                }
+                status.jobs.take(5).forEach { job ->
+                    HorizontalDivider(color = vc.border)
+                    val label = when (job.status) {
+                        "queued" -> "Wartet"
+                        "running" -> "Läuft"
+                        "completed" -> "Abgeschlossen"
+                        else -> job.status
+                    }
+                    Text("#${job.id} · $label ${job.worker.orEmpty()}", fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(vertical = 6.dp))
+                    if (!job.output.isNullOrBlank()) {
+                        Text(job.output, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    }
                 }
             }
         }

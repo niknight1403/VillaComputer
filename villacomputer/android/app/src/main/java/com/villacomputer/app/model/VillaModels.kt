@@ -8,7 +8,7 @@ data class UserInfo(
     val id: Int = 0,
     val username: String = "",
     @SerialName("display_name") val displayName: String = "",
-    val email: String = "",
+    val email: String? = null,
     val role: String = "viewer",
 )
 
@@ -309,4 +309,45 @@ data class LocalDbStats(
     val pendingSyncCount: Int,
     val cachedNodeCount: Int,
     val cachedJobCount: Int,
+)
+
+@Serializable
+data class WorkerHeartbeat(
+    val worker: String,
+    @SerialName("last_seen") val lastSeen: Long = 0L,
+    @SerialName("cpu_count") val cpuCount: Int = 0,
+    @SerialName("memory_mb") val memoryMb: Long = 0L,
+    val access: String? = null,
+    val paused: Boolean? = null,
+    @SerialName("cpu_pct") val cpuPct: Int? = null,
+    @SerialName("available_mb") val availableMb: Long? = null,
+) {
+    val acceptsJobs: Boolean
+        get() = access == null || access == "shared" || access == "individual"
+
+    fun usageLabel(nowSec: Long): String? {
+        if (!acceptsJobs) return null
+        if (lastSeen <= 0L || nowSec - lastSeen !in 0L..59L) return null
+        return listOfNotNull(
+            cpuPct?.takeIf { it in 0..100 }?.let { "CPU $it %" },
+            availableMb?.takeIf { it in 0L..memoryMb }?.let { "$it MiB RAM verfügbar" },
+        ).joinToString(" · ").ifEmpty { null }
+    }
+}
+
+@Serializable
+data class WorkerJob(
+    val id: Long,
+    val kind: String,
+    val status: String,
+    val worker: String? = null,
+    val output: String? = null,
+)
+
+@Serializable
+data class WorkerStatus(
+    val ok: Boolean,
+    @SerialName("server_time") val serverTime: Long,
+    val workers: List<WorkerHeartbeat>,
+    val jobs: List<WorkerJob>,
 )

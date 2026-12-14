@@ -1,0 +1,182 @@
+"""Integration with an isolated PHP server, actual SQLite and Python worker."""
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+
+root = Path(__file__).resolve().parents[1]
+
+
+def run(directory, shared):
+    site = Path(directory) / 'site'
+    shutil.copytree(root / 'villacomputer/backend/site', site, ignore=shutil.ignore_patterns('data'))
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        address = '127.0.0.1:%d' % sock.getsockname()[1]
+    key = secrets.token_hex(32)
+    bootstrap = secrets.token_hex(32)
+    server = subprocess.Popen(['php', '-S', address, 'api.php'], cwd=site,
+                              env=dict(os.environ, VC_DATA_DIR=str(site / "data"), VC_ADMIN_BOOTSTRAP_TOKEN=bootstrap, VC_WORKER_KEY=key if shared else ""))
+
+    def call(path, body=None, token='', expected=200):
+        conn = http.client.HTTPConnection(address, timeout=5)
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        if path == 'auth/bootstrap':
+            headers['X-VC-Bootstrap-Token'] = bootstrap
+        try:
+            route = '/api/v1/' + path
+            if path in ('compute/jobs', 'compute/status', 'compute/intake', 'compute/invite', 'compute/revoke', 'auth/login'):
+                route = '/api.php?route=' + route.replace('/', '%2F')
+            conn.request('GET' if body is None else 'POST', route,
+                         None if body is None else json.dumps(body), headers)
+            response = conn.getresponse()
+            assert response.status == expected, (path, response.status, expected)
+            return json.loads(response.read())
+        finally:
+            conn.close()
+
+    try:
+        for attempt in range(100):
+            try:
+                health = call('health')
+                break
+            except ConnectionRefusedError:
+                time.sleep(.05)
+        else:
+            raise RuntimeError('PHP did not start')
+        assert health['capabilities']['compute_workers'] == ('OFFLINE' if shared else 'NOT_CONFIGURED')
+        credentials = dict(username='operator', password=secrets.token_hex(24))
+        call('auth/bootstrap', credentials, expected=201)
+        call('auth/bootstrap', credentials, expected=409)
+        token = call('auth/login', dict(credentials, device_id='android'))['token']
+        call('compute/status', expected=401)
+        identity = dict(worker='paired')
+        pulse = dict(identity, cpu_count=2, memory_mb=1024)
+        call('compute/invite', identity, expected=401)
+        expired = call('compute/invite', identity, token, 201)['code']
+        with sqlite3.connect(site / 'data/app.db') as db:
+            db.execute("UPDATE vc_access SET expires_at=0 WHERE worker='paired'")
+        call('compute/enroll', identity, expired, 401)
+        code = call('compute/invite', identity, token, 201)['code']
+        call('compute/enroll', dict(worker='other'), code, 401)
+        if shared:
+            call('compute/heartbeat', pulse, key, 401)
+        keyfile = Path(directory) / 'device.key'
+        env = dict(os.environ, VC_BASE_URL='http://' + address, VC_WORKER_ID='paired',
+                   VC_KEY_FILE=str(keyfile))
+        env.pop('VC_WORKER_KEY', None)
+        env.pop('VC_ENROLL_CODE', None)
+        cli = [sys.executable, root / 'worker/worker.py']
+        result = subprocess.run(cli + ['--enroll'], env=dict(env, VC_ENROLL_CODE=code),
+                                capture_output=True, check=True, timeout=15)
+        secret = keyfile.read_text().strip()
+        assert len(secret) == 64 and keyfile.stat().st_mode & 0o777 == 0o600
+        for value in (code, secret):
+            assert value.encode() not in result.stdout + result.stderr
+        call('compute/enroll', identity, code, 401)
+        call('compute/heartbeat', dict(pulse, worker='other'), secret, 401)
+        call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        subprocess.run(cli + ['--once'], check=True, env=env, timeout=15)
+        status = call('compute/status', token=token)
+        assert status['workers'][0]['access'] == 'individual'
+        assert status['jobs'][0]['status'] == 'completed'
+        assert call('health')['capabilities']['compute_workers'] == 'ONLINE'
+        with sqlite3.connect(site / 'data/app.db') as db:
+            dump = '\n'.join(db.iterdump())
+        for value in (code, secret):
+            assert value not in dump and value not in json.dumps(status)
+        replacement = call('compute/invite', identity, token, 201)['code']
+        call('compute/heartbeat', pulse, secret, 401)
+        rotated = call('compute/enroll', identity, replacement, 201)['key']
+        job = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        claim = call('compute/heartbeat', pulse, rotated)['job']
+        assert claim['id'] == job['id']
+        call('compute/revoke', identity, token)
+        late = dict(identity, id=claim['id'], lease=claim['lease'], output='late')
+        call('compute/result', late, rotated, 401)
+        assert call('compute/status', token=token)['jobs'][0]['status'] == 'queued'
+        fresh = call('compute/invite', identity, token, 201)['code']
+        final_key = call('compute/enroll', identity, fresh, 201)['key']
+        call('compute/result', late, final_key, 409)
+        retry = call('compute/heartbeat', pulse, final_key)['job']
+        assert retry['id'] == claim['id'] and retry['lease'] != claim['lease']
+        call('compute/result', dict(late, lease=retry['lease'], output='retried'), final_key)
+        call('compute/revoke', identity, token)
+        call('compute/heartbeat', pulse, rotated, 401)
+        assert call('compute/status', token=token)['workers'][0]['access'] == 'revoked'
+        if not shared:
+            assert call('health')['capabilities']['compute_workers'] == 'NOT_CONFIGURED'
+            return
+        call('compute/heartbeat', pulse, key, 401)
+        call('compute/heartbeat', {}, token, 401)
+        call('compute/jobs', {'kind': 'shell'}, token, 422)
+        call('jobs', dict(id='general'), token, 201)
+        general = call('state', token=token)['jobs'][0]
+        assert general['status'] == 'WARTEND' and general['state'] == 'QUEUED'
+        assert all(isinstance(general[k], str) for k in ('title', 'job_type', 'priority'))
+        for i in range(2):
+            job = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+            if i == 0:
+                heartbeat = dict(worker='first', cpu_count=1, memory_mb=1024)
+                old = call('compute/heartbeat', heartbeat, key)['job']
+                assert call('compute/heartbeat', dict(heartbeat, worker='second'), key)['job'] is None
+                with sqlite3.connect(site / 'data/app.db') as db:
+                    db.execute('UPDATE vc_jobs SET lease_until=0')
+                call('compute/result', dict(worker='first', id=old['id'], lease=old['lease'], output='late'), key, 409)
+            subprocess.run([sys.executable, root / 'worker/worker.py', '--once'], check=True, timeout=15,
+                           env=dict(os.environ, VC_BASE_URL='http://' + address, VC_WORKER_ID='local', VC_WORKER_KEY=key))
+            result = call('compute/status', token=token)['jobs'][0]
+            assert result['id'] == job['id'] and result['status'] == 'completed'
+            assert result['worker'] == 'local' and 'lease' not in result
+            assert json.loads(result['output'])['cpu_count'] == os.cpu_count()
+            assert call('health')['capabilities']['compute_workers'] == 'ONLINE'
+        pause = dict(worker='local', paused=True)
+        call('compute/intake', pause, key, 401)
+        call('compute/intake', dict(pause, worker='unknown'), token, 404)
+        call('compute/intake', dict(pause, paused='false'), token, 422)
+        for _ in range(2):
+            assert call('compute/intake', pause, token)['ok']
+        pending = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        local = dict(heartbeat, worker='local', cpu_count=8)
+        assert call('compute/heartbeat', local, key)['job'] is None
+        state = call('compute/status', token=token)
+        assert state['jobs'][0]['status'] == 'queued'
+        worker = next(w for w in state['workers'] if w['worker'] == 'local')
+        assert worker['paused'] is True and worker['cpu_count'] == 8
+        for invalid in [dict(cpu_pct=101), dict(cpu_pct=True), dict(available_mb=1025), dict(available_mb=-1)]:
+            call('compute/heartbeat', dict(local, **invalid), key, 422)
+        for values in [dict(cpu_pct=0, available_mb=1024), dict(cpu_pct=100), {}]:
+            assert call('compute/heartbeat', dict(local, **values), key)['job'] is None
+            sample = next(w for w in call('compute/status', token=token)['workers'] if w['worker'] == 'local')
+            assert sample['cpu_pct'] == values.get('cpu_pct')
+            assert sample['available_mb'] == values.get('available_mb')
+        other = call('compute/heartbeat', heartbeat, key)['job']
+        assert other['id'] == pending['id']
+        call('compute/intake', dict(pause, worker='first'), token)
+        call('compute/result', dict(worker='first', id=other['id'], lease=other['lease'], output='ok'), key)
+        call('compute/intake', dict(pause, paused=False), token)
+        resumed = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
+        assert call('compute/heartbeat', local, key)['job']['id'] == resumed['id']
+        state = call('compute/status', token=token)
+        assert next(w for w in state['workers'] if w['worker'] == 'local')['paused'] is False
+        call('auth/logout', {}, token)
+        call('compute/status', token=token, expected=401)
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+
+if __name__ == '__main__':
+    for shared in (False, True):
+        with tempfile.TemporaryDirectory() as directory:
+            run(directory, shared)

@@ -1,6 +1,7 @@
 package com.villacomputer.app.data
 
 import com.villacomputer.app.BuildConfig
+import com.villacomputer.app.model.WorkerStatus
 import com.villacomputer.app.model.AuthResponse
 import com.villacomputer.app.model.HealthResponse
 import com.villacomputer.app.model.MutationResponse
@@ -29,6 +30,7 @@ import java.util.concurrent.TimeUnit
  */
 object ApiClient {
     val http: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(false)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -124,6 +126,51 @@ object ApiClient {
     suspend fun fetchState(baseUrl: String, token: String): VillaStateResponse {
         val raw = get(baseUrl, "/api/v1/state", token)
         return json.decodeFromString(raw)
+    }
+
+    private val workerJson = Json(json) { coerceInputValues = true }
+
+    internal fun accessBody(worker: String): String {
+        require(worker.matches(Regex("[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")))
+        return buildJsonObject { put("worker", worker) }.toString()
+    }
+
+    @kotlinx.serialization.Serializable
+    private class Invitation(val ok: Boolean, val code: String)
+
+    internal fun invitationCode(body: String): String {
+        val invite = json.decodeFromString<Invitation>(body)
+        check(invite.ok && invite.code.matches(Regex("[a-f0-9]{64}")))
+        return invite.code
+    }
+
+    suspend fun inviteWorker(base: String, token: String, worker: String): String =
+        invitationCode(postJson(base, "/api/v1/compute/invite", accessBody(worker), token))
+
+    suspend fun revokeWorker(base: String, token: String, worker: String) {
+        check(postMutation(base, token, "/api/v1/compute/revoke", accessBody(worker)).ok)
+    }
+
+    suspend fun workerStatus(baseUrl: String, token: String): WorkerStatus {
+        val raw = get(baseUrl, "/api/v1/compute/status", token)
+        return workerJson.decodeFromString<WorkerStatus>(raw).also {
+            check(it.ok) { "Worker-Status nicht verfügbar." }
+        }
+    }
+
+    internal fun intakeBody(worker: String, paused: Boolean): String = buildJsonObject {
+        put("worker", worker)
+        put("paused", paused)
+    }.toString()
+
+    suspend fun setIntake(baseUrl: String, token: String, worker: String, paused: Boolean) {
+        val response = postMutation(baseUrl, token, "/api/v1/compute/intake", intakeBody(worker, paused))
+        check(response.ok) { "Änderung der Auftragsannahme wurde nicht bestätigt." }
+    }
+
+    suspend fun queueDiagnostics(baseUrl: String, token: String) {
+        val response = postMutation(baseUrl, token, "/api/v1/compute/jobs", """{"kind":"diagnostics"}""")
+        check(response.ok) { "Diagnose wurde nicht bestätigt." }
     }
 
     suspend fun postMutation(

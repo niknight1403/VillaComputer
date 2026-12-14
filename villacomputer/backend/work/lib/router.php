@@ -4,12 +4,24 @@ declare(strict_types=1);
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/schema.php';
+require_once __DIR__ . '/compute.php';
 
 /** Public view of a job: no worker id, no lease times. */
 function vc_job_public(array $job): array {
     return [
         'id' => (string)$job['id'],
         'state' => (string)$job['state'],
+        'title' => (string)$job['id'],
+        'job_type' => 'Job',
+        'priority' => '',
+        'status' => match ($job['state']) {
+            JOB_QUEUED => 'WARTEND', JOB_LEASED => 'ZUGEWIESEN',
+            JOB_RUNNING => 'LÄUFT', JOB_FAILED => 'FEHLER',
+            JOB_CANCEL_REQUESTED => 'ABBRUCH ANGEFORDERT',
+            JOB_CANCELLED => 'ABGEBROCHEN', JOB_SUCCEEDED => 'ABGESCHLOSSEN',
+            default => (string)$job['state'],
+        },
+        'progress_pct' => (int)round(100 * $job['progress']),
         'attempts' => (int)$job['attempts'],
         'max_attempts' => (int)$job['max_attempts'],
         'progress' => (float)$job['progress'],
@@ -75,19 +87,22 @@ function vc_handle_request(): never {
     if (isset($_GET['route']) && is_string($_GET['route'])) $path = '/' . ltrim($_GET['route'], '/');
     $path = preg_replace('#^/projects/[^/]+/site#', '', $path) ?: '/';
 
+    vc_compute($pdo, $path, $method);
     if ($path === '/api/v1/health' && $method === 'GET') {
+        $configured = vc_compute_configured($pdo);
+        $online = $configured && vc_compute_online($pdo) > 0;
         json_out([
             'ok' => true,
             'service' => 'VillaComputer Backend',
             'status' => 'DEGRADED',
-            'schema_version' => '1.2',
+            'schema_version' => '1.3',
             'php_version' => PHP_VERSION,
             'sqlite_driver' => in_array('sqlite', PDO::getAvailableDrivers(), true) ? 'pdo_sqlite' : 'unavailable',
             'server_time' => time(),
             'capabilities' => [
-                'compute_workers' => 'NOT_CONFIGURED',
+                'compute_workers' => $online ? 'ONLINE' : ($configured ? 'OFFLINE' : 'NOT_CONFIGURED'),
                 'llm_inference' => 'NOT_CONFIGURED',
-                'job_execution' => 'NOT_CONFIGURED',
+                'job_execution' => $online ? 'DIAGNOSTICS_ONLY' : 'NOT_AVAILABLE',
             ],
         ]);
     }
@@ -176,7 +191,7 @@ function vc_handle_request(): never {
         auth_clear_login_failures($username);
         if ($deviceId !== '' && strlen($deviceId) <= 160) {
             $pdo->prepare('INSERT INTO devices (device_id, user_id, device_name, platform, app_version, last_seen_at) VALUES (?, ?, ?, "Android", "1.0", ?) ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, last_seen_at = excluded.last_seen_at WHERE devices.user_id = excluded.user_id')
-                ->execute([$deviceId, (int)$account['id'], mb_substr($deviceName, 0, 120), time()]);
+                ->execute([$deviceId, (int)$account['id'], substr($deviceName, 0, 120), time()]);
         }
         $token = auth_issue_token((int)$account['id'], $deviceName);
         json_out([

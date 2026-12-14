@@ -36,7 +36,7 @@ class VillaRepository(private val db: VillaLocalDatabase) {
                 ApiClient.fetchState(settings.baseUrl, token)
             } catch (e: Exception) {
                 if (e.message?.contains("HTTP 401") == true) {
-                    db.clearAuth()
+                    if (token == db.loadToken()) db.clearAuth()
                     return RepoResult.Error("Sitzung abgelaufen. Bitte erneut anmelden.")
                 }
                 throw e
