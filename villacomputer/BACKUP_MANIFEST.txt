@@ -1,0 +1,9 @@
+VillaComputer (com.villacomputer.app) – Vollständiges Projekt-Backup
+Erstellt (UTC): 2026-12-14T00:26:37Z
+Enthaltene Dateien: 60
+Backend: https://villacomputer-api.tooyn.io (PHP 8.2 + SQLite3, Schema 1.1)
+Struktur:
+  android/       – Android-Quellcode, Ressourcen/Assets, Gradle-Konfiguration, linked_backend.json, Debug- & Release-APKs
+  backend/work/  – PHP-API-Quellcode (api.php, download.php, lib/db.php, lib/auth.php, lib/schema.php, lib/router.php), Nginx-Konfiguration
+  backend/site/  – Live-Bereitstellungsstand inkl. Datenbankkonfiguration und SQLite-Datenbank (data/app.db, unverändert übernommen)
+Hinweis: Das Archiv enthält die Live-Datenbank inkl. Zugangsdaten-Hashes – bitte vertraulich behandeln.

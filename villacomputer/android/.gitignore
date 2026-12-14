@@ -1,0 +1,8 @@
+build/
+.gradle/
+node_modules/
+*.apk
+*.aab
+*.jks
+.env*
+secrets.properties

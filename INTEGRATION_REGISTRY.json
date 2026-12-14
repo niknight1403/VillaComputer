@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "integrations": [
+    {"name":"VillaComputer PHP API","status":"PARTIAL","evidence":"Source and configured production URL exist; live availability/auth not checked."},
+    {"name":"Ollama","status":"NOT_CONFIGURED","evidence":"No validated endpoint or local service configured."},
+    {"name":"OpenRouter","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
+    {"name":"Groq","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
+    {"name":"Cerebras","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
+    {"name":"Google Gemini","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
+    {"name":"Hugging Face","status":"NOT_CONFIGURED","evidence":"Seed record only; no authenticated service connection."},
+    {"name":"Google Colab / Kaggle / Lightning AI / HF Spaces","status":"NOT_CONFIGURED","evidence":"No verifiable platform connections."},
+    {"name":"GitHub","status":"NOT_CONFIGURED","evidence":"No GitHub API/client integration in inspected source."},
+    {"name":"MCP","status":"NOT_CONFIGURED","evidence":"No registry or gateway found."},
+    {"name":"Production hosting / Nginx","status":"BLOCKED","evidence":"Only template config available; effective host config inaccessible."}
+  ]
+}

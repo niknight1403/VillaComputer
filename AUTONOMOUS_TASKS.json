@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "policy": "No autonomous execution against third-party systems. Every external project, host, provider and repository requires explicit authorization and scoped credentials.",
+  "tasks": [
+    {"id":"remove-demo-auth","status":"COMPLETED","priority":"P0","doneWhen":"Demo credential removed; deprecated route returns 410; client never creates/falls back to a demo session."},
+    {"id":"stop-fabricated-runtime-state","status":"COMPLETED","priority":"P0","doneWhen":"Production API and Android cold-start state do not assert unverified workers, metrics, jobs or inference."},
+    {"id":"secure-token-storage","status":"BLOCKED","priority":"P0","doneWhen":"Server persists token hashes; Android Keystore protects tokens; legacy sessions are safely rotated with tested backup."},
+    {"id":"restrict-production-registration","status":"BLOCKED","priority":"P0","doneWhen":"One-time bootstrap key, admin roles and audited account enrollment work; no open admin path."},
+    {"id":"protect-deployment-data","status":"BLOCKED","priority":"P0","doneWhen":"Actual hosting config denies database/WAL/SHM/backup paths; verified from deployed origin."},
+    {"id":"worker-runtime","status":"NOT_STARTED","priority":"P1","doneWhen":"Signed/unique worker identity, authenticated heartbeat, leases, isolation, limits and real process acknowledgements are tested."},
+    {"id":"llm-routing","status":"NOT_STARTED","priority":"P1","doneWhen":"At least one explicitly configured route passes a real inference; secrets never reach client/logs."},
+    {"id":"job-control","status":"NOT_STARTED","priority":"P1","doneWhen":"Durable state machine is backed by worker events and supports safe cancellation/restart semantics."},
+    {"id":"release-gate","status":"BLOCKED","priority":"P0","doneWhen":"PHP checks, Android tests/build, migration/restore test, security review and live acceptance all pass."}
+  ]
+}

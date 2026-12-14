@@ -1,0 +1,9 @@
+{
+  "projectId": "villacomputer-api",
+  "title": "VillaComputer Backend",
+  "baseUrl": "https://villacomputer-api.tooyn.io",
+  "defaultUrl": "https://villacomputer-api.tooyn.io",
+  "customDomain": "",
+  "siteDir": "/work/projects/villacomputer-api/site",
+  "workDir": "/work/projects/villacomputer-api/work"
+}

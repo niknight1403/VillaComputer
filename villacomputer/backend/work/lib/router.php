@@ -1,0 +1,203 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/auth.php';
+require_once __DIR__ . '/schema.php';
+
+function vc_build_state(PDO $pdo, ?array $user = null): array {
+    return [
+        'ok' => true,
+        'server_time' => time(),
+        'backend' => [
+            'name' => 'VillaComputer Backend',
+            'engine' => 'PHP ' . PHP_VERSION . ' + PDO SQLite',
+            'cluster_id' => 'NOT_CONFIGURED',
+        ],
+        'user' => $user,
+        'summary' => [
+            'nodes_total' => 0,
+            'nodes_online' => 0,
+            'nodes_warning' => 0,
+            'nodes_offline' => 0,
+            'avg_cpu_pct' => 0,
+            'avg_gpu_pct' => 0,
+            'jobs_running' => 0,
+            'jobs_queued' => 0,
+            'jobs_failed' => 0,
+            'total_cost_eur' => 0.0,
+            'open_alerts' => 0,
+            'active_tunnels' => 0,
+        ],
+        'nodes' => [],
+        'jobs' => [],
+        'logs' => [],
+        'topology_links' => [],
+        'cascade_providers' => [],
+        'routing_rules' => [],
+        'ephemeral_runners' => [],
+        'tunnels' => [],
+        'checkpoints' => [],
+        'evaluations' => [],
+        'alerts' => [],
+    ];
+}
+
+function vc_apply_mutation(PDO $pdo, string $endpoint, array $in, ?string $mutationId = null): array {
+    return [
+        'ok' => false,
+        'error' => 'NOT_CONFIGURED: Kein authentifizierter Worker oder Runtime bestätigt diese Operation.',
+    ];
+}
+
+function vc_handle_request(): never {
+    cors_json_headers();
+    $pdo = vc_init_schema();
+    $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+    $path = (string)parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+    if (isset($_GET['route']) && is_string($_GET['route'])) $path = '/' . ltrim($_GET['route'], '/');
+    $path = preg_replace('#^/projects/[^/]+/site#', '', $path) ?: '/';
+
+    if ($path === '/api/v1/health' && $method === 'GET') {
+        json_out([
+            'ok' => true,
+            'service' => 'VillaComputer Backend',
+            'status' => 'DEGRADED',
+            'schema_version' => '1.2',
+            'php_version' => PHP_VERSION,
+            'sqlite_driver' => in_array('sqlite', PDO::getAvailableDrivers(), true) ? 'pdo_sqlite' : 'unavailable',
+            'server_time' => time(),
+            'capabilities' => [
+                'compute_workers' => 'NOT_CONFIGURED',
+                'llm_inference' => 'NOT_CONFIGURED',
+                'job_execution' => 'NOT_CONFIGURED',
+            ],
+        ]);
+    }
+
+    if ($path === '/api/v1/auth/demo') {
+        json_out(['ok' => false, 'error' => 'Demo-Anmeldung wurde entfernt.'], 410);
+    }
+
+    if ($path === '/api/v1/auth/bootstrap' && $method === 'POST') {
+        $bootstrapSecret = trim((string)(getenv('VC_ADMIN_BOOTSTRAP_TOKEN') ?: ''));
+        if (strlen($bootstrapSecret) < 32) {
+            json_out(['ok' => false, 'error' => 'Admin-Bootstrap ist serverseitig nicht konfiguriert.'], 503);
+        }
+        if (auth_login_is_blocked('__admin_bootstrap__')) {
+            json_out(['ok' => false, 'error' => 'Zu viele Bootstrap-Versuche. Bitte später erneut versuchen.'], 429);
+        }
+        $providedSecret = (string)($_SERVER['HTTP_X_VC_BOOTSTRAP_TOKEN'] ?? '');
+        if ($providedSecret === '' || !hash_equals($bootstrapSecret, $providedSecret)) {
+            auth_record_login_failure('__admin_bootstrap__');
+            json_out(['ok' => false, 'error' => 'Bootstrap nicht autorisiert.'], 401);
+        }
+
+        $input = json_in();
+        $username = trim((string)($input['username'] ?? ''));
+        $password = (string)($input['password'] ?? '');
+        $email = trim((string)($input['email'] ?? ''));
+        $displayName = trim((string)($input['display_name'] ?? $username));
+        if (!preg_match('/^[A-Za-z0-9_.-]{3,64}$/', $username)
+            || strlen($password) < 12 || strlen($password) > 1024
+            || ($email !== '' && (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254))
+            || $displayName === '' || strlen($displayName) > 120) {
+            json_out(['ok' => false, 'error' => 'Ungültige Eingaben. Benutzername: 3–64 Zeichen; Passwort: mindestens 12 Zeichen.'], 422);
+        }
+
+        try {
+            $pdo->exec('BEGIN IMMEDIATE');
+            if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() !== 0) {
+                $pdo->exec('ROLLBACK');
+                json_out(['ok' => false, 'error' => 'Admin-Bootstrap wurde bereits abgeschlossen.'], 409);
+            }
+            $stmt = $pdo->prepare('INSERT INTO users (username, email, display_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$username, $email !== '' ? $email : null, $displayName, password_hash($password, PASSWORD_DEFAULT), 'admin', time()]);
+            $userId = (int)$pdo->lastInsertId();
+            $token = auth_issue_token($userId, 'Admin-Bootstrap');
+            $pdo->exec('COMMIT');
+            auth_clear_login_failures('__admin_bootstrap__');
+            json_out(['ok' => true, 'token' => $token, 'user' => [
+                'id' => $userId,
+                'username' => $username,
+                'email' => $email !== '' ? $email : null,
+                'display_name' => $displayName,
+                'role' => 'admin',
+            ]], 201);
+        } catch (PDOException $error) {
+            if ($pdo->inTransaction()) $pdo->exec('ROLLBACK');
+            if (str_contains(strtolower($error->getMessage()), 'unique')) {
+                json_out(['ok' => false, 'error' => 'Benutzername oder E-Mail ist bereits vergeben.'], 409);
+            }
+            json_out(['ok' => false, 'error' => 'Admin-Bootstrap konnte nicht abgeschlossen werden.'], 500);
+        }
+    }
+
+    if ($path === '/api/v1/auth/register' && $method === 'POST') {
+        json_out(['ok' => false, 'error' => 'Kontoregistrierung ist bis zur Einrichtung eines einmaligen Admin-Bootstraps deaktiviert.'], 503);
+    }
+
+    if ($path === '/api/v1/auth/login' && $method === 'POST') {
+        $input = json_in();
+        $username = trim((string)($input['username'] ?? ''));
+        $password = (string)($input['password'] ?? '');
+        $deviceId = trim((string)($input['device_id'] ?? ''));
+        $deviceName = trim((string)($input['device_name'] ?? 'Android-Konsole'));
+        if ($username === '' || strlen($username) > 120 || strlen($password) > 1024) {
+            json_out(['ok' => false, 'error' => 'Ungültige Zugangsdaten.'], 401);
+        }
+        if (auth_login_is_blocked($username)) {
+            json_out(['ok' => false, 'error' => 'Zu viele Anmeldeversuche. Bitte später erneut versuchen.'], 429);
+        }
+        $stmt = $pdo->prepare('SELECT * FROM users WHERE username = ? OR email = ? LIMIT 1');
+        $stmt->execute([$username, $username]);
+        $account = $stmt->fetch();
+        if (!$account || !password_verify($password, (string)$account['password_hash'])) {
+            auth_record_login_failure($username);
+            json_out(['ok' => false, 'error' => 'Ungültige Zugangsdaten.'], 401);
+        }
+        auth_clear_login_failures($username);
+        if ($deviceId !== '' && strlen($deviceId) <= 160) {
+            $pdo->prepare('INSERT INTO devices (device_id, user_id, device_name, platform, app_version, last_seen_at) VALUES (?, ?, ?, "Android", "1.0", ?) ON CONFLICT(device_id) DO UPDATE SET device_name = excluded.device_name, last_seen_at = excluded.last_seen_at WHERE devices.user_id = excluded.user_id')
+                ->execute([$deviceId, (int)$account['id'], mb_substr($deviceName, 0, 120), time()]);
+        }
+        $token = auth_issue_token((int)$account['id'], $deviceName);
+        json_out([
+            'ok' => true,
+            'token' => $token,
+            'user' => [
+                'id' => (int)$account['id'],
+                'username' => $account['username'],
+                'display_name' => $account['display_name'],
+                'role' => $account['role'],
+            ],
+        ]);
+    }
+
+    if ($path === '/api/v1/auth/me' && $method === 'GET') {
+        json_out(['ok' => true, 'user' => auth_require_user()]);
+    }
+
+    if ($path === '/api/v1/auth/logout' && $method === 'POST') {
+        $token = auth_bearer_token();
+        if ($token !== '') auth_revoke_token($token);
+        json_out(['ok' => true, 'message' => 'Sitzung widerrufen.']);
+    }
+
+    if ($path === '/api/v1/state' && $method === 'GET') {
+        $user = auth_require_user();
+        json_out(vc_build_state($pdo, $user));
+    }
+
+    if ($method === 'POST' && $path === '/api/v1/sync') {
+        auth_require_user();
+        json_out(['ok' => false, 'error' => 'NOT_CONFIGURED: Mutation-Synchronisierung ist bis zur Runtime-Verbindung deaktiviert.'], 503);
+    }
+
+    if ($method === 'POST' && str_starts_with($path, '/api/v1/')) {
+        auth_require_user();
+        json_out(['ok' => false, 'error' => 'NOT_CONFIGURED: Keine reale Runtime bestätigt diese Operation.'], 503);
+    }
+
+    json_out(['ok' => false, 'error' => 'API-Route nicht gefunden.'], 404);
+}

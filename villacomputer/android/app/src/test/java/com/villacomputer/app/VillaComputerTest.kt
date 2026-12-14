@@ -1,0 +1,85 @@
+package com.villacomputer.app
+
+import com.villacomputer.app.data.ApiClient
+import com.villacomputer.app.data.SeedData
+import com.villacomputer.app.data.VillaLocalDatabase
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class VillaComputerTest {
+
+    @Test
+    fun mainActivityLaunchesWithoutCrashing() {
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        assertNotNull(controller.get())
+    }
+
+    @Test
+    fun sqliteOfflineCacheAndSyncQueueWork() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = VillaLocalDatabase(context)
+        val snap = SeedData.initialSnapshot(1797206000L)
+        db.saveSnapshot(snap)
+
+        val loaded = db.loadSnapshot()
+        assertNotNull(loaded)
+        assertEquals(snap.nodes.size, loaded?.nodes?.size)
+        assertEquals(snap.jobs.size, loaded?.jobs?.size)
+
+        val item = db.enqueueMutation(
+            endpoint = "/api/v1/jobs/action",
+            payloadJson = """{"job_id":"job-9041","action":"pause"}""",
+            descriptionDe = "Job pausieren (job-9041)",
+            mutationId = "mut-test-1",
+        )
+        assertEquals("mut-test-1", item.clientMutationId)
+        assertEquals(1, db.getPendingMutations().size)
+
+        db.markMutationFailed("mut-test-1", "Timeout")
+        val failed = db.getPendingMutations().first()
+        assertEquals("FAILED", failed.status)
+        assertEquals(1, failed.retryCount)
+
+        db.removeMutationsById(listOf("mut-test-1"))
+        assertTrue(db.getPendingMutations().isEmpty())
+    }
+
+    @Test
+    fun apiRouteUrlBuildsCorrectly() {
+        val url = ApiClient.buildRouteUrl("https://villacomputer-api.tooyn.io/", "/api/v1/state")
+        assertEquals("https://villacomputer-api.tooyn.io/api.php?route=%2Fapi%2Fv1%2Fstate", url)
+        val logoutUrl = ApiClient.buildRouteUrl("https://villacomputer-api.tooyn.io", "/api/v1/auth/logout")
+        assertEquals("https://villacomputer-api.tooyn.io/api.php?route=%2Fapi%2Fv1%2Fauth%2Flogout", logoutUrl)
+    }
+
+    @Test
+    fun settingsPersistThemeAndRefreshInterval() {
+        val context = RuntimeEnvironment.getApplication()
+        val db = VillaLocalDatabase(context)
+        val updated = db.loadSettings().copy(darkTheme = false, refreshIntervalSeconds = 30, deviceName = "Pixel-Konsole")
+        db.saveSettings(updated)
+        val reloaded = db.loadSettings()
+        assertFalse(reloaded.darkTheme)
+        assertEquals(30, reloaded.refreshIntervalSeconds)
+        assertEquals("Pixel-Konsole", reloaded.deviceName)
+    }
+
+    @Test
+    fun offlineBaselineContainsNoUnverifiedProductionState() {
+        val snapshot = SeedData.initialSnapshot(1797206000L)
+        assertEquals(0, snapshot.summary.nodesTotal)
+        assertEquals(0, snapshot.summary.jobsRunning)
+        assertTrue(snapshot.nodes.isEmpty())
+        assertTrue(snapshot.jobs.isEmpty())
+        assertTrue(snapshot.cascadeProviders.isEmpty())
+        assertTrue(snapshot.ephemeralRunners.isEmpty())
+        assertTrue(snapshot.checkpoints.isEmpty())
+    }
+}

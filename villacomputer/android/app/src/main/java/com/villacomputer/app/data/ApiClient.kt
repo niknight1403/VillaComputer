@@ -1,0 +1,160 @@
+package com.villacomputer.app.data
+
+import com.villacomputer.app.BuildConfig
+import com.villacomputer.app.model.AuthResponse
+import com.villacomputer.app.model.HealthResponse
+import com.villacomputer.app.model.MutationResponse
+import com.villacomputer.app.model.SyncQueueItem
+import com.villacomputer.app.model.SyncResponse
+import com.villacomputer.app.model.VillaStateResponse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+/**
+ * Sicherer HTTPS-JSON-Client für das VillaComputer-Backend (https://villacomputer-api.tooyn.io).
+ * Sendet Sitzungstoken ausschließlich im Authorization-Header.
+ */
+object ApiClient {
+    val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+    fun buildRouteUrl(baseUrl: String, route: String): String {
+        val cleanBase = (baseUrl.ifBlank { BuildConfig.API_BASE_URL }).trimEnd('/')
+        val normalizedRoute = if (route.startsWith("/")) route else "/$route"
+        val encoded = URLEncoder.encode(normalizedRoute, "UTF-8")
+        return "$cleanBase/api.php?route=$encoded"
+    }
+
+    private fun Request.Builder.applyAuth(token: String?): Request.Builder {
+        if (!token.isNullOrBlank()) {
+            header("Authorization", "Bearer $token")
+        }
+        header("Accept", "application/json")
+        return this
+    }
+
+    suspend fun get(baseUrl: String, route: String, token: String? = null): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(buildRouteUrl(baseUrl, route))
+            .applyAuth(token)
+            .get()
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException(extractErrorMessage(resp.code, body))
+            }
+            body
+        }
+    }
+
+    suspend fun postJson(
+        baseUrl: String,
+        route: String,
+        jsonBody: String,
+        token: String? = null,
+    ): String = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url(buildRouteUrl(baseUrl, route))
+            .applyAuth(token)
+            .post(jsonBody.toRequestBody(JSON_MEDIA))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw IOException(extractErrorMessage(resp.code, body))
+            }
+            body
+        }
+    }
+
+    private fun extractErrorMessage(code: Int, body: String): String {
+        val parsed = runCatching { json.decodeFromString<MutationResponse>(body) }.getOrNull()
+        val msg = parsed?.error ?: parsed?.message
+        val safeMessage = msg?.replace(Regex("(?i)(bearer\\s+|vc_run_)[A-Za-z0-9._-]+"), "[redacted]")?.take(160)
+        return "HTTP $code: ${safeMessage ?: "Anfrage abgelehnt."}"
+    }
+
+    suspend fun checkHealth(baseUrl: String): HealthResponse {
+        val raw = get(baseUrl, "/api/v1/health")
+        return json.decodeFromString(raw)
+    }
+
+    suspend fun authLogin(
+        baseUrl: String,
+        username: String,
+        password: String,
+        deviceId: String,
+        deviceName: String,
+    ): AuthResponse {
+        val body = buildJsonObject {
+            put("username", username)
+            put("password", password)
+            put("device_id", deviceId)
+            put("device_name", deviceName)
+        }.toString()
+        val raw = postJson(baseUrl, "/api/v1/auth/login", body)
+        return json.decodeFromString(raw)
+    }
+
+    suspend fun authLogout(baseUrl: String, token: String): MutationResponse {
+        val raw = postJson(baseUrl, "/api/v1/auth/logout", "{}", token)
+        return json.decodeFromString(raw)
+    }
+
+    suspend fun fetchState(baseUrl: String, token: String): VillaStateResponse {
+        val raw = get(baseUrl, "/api/v1/state", token)
+        return json.decodeFromString(raw)
+    }
+
+    suspend fun postMutation(
+        baseUrl: String,
+        token: String,
+        route: String,
+        payloadJson: String,
+    ): MutationResponse {
+        val raw = postJson(baseUrl, route, payloadJson, token)
+        return json.decodeFromString(raw)
+    }
+
+    suspend fun syncBatch(
+        baseUrl: String,
+        token: String,
+        items: List<SyncQueueItem>,
+    ): SyncResponse {
+        val arr = JsonArray(
+            items.map { item ->
+                val payloadElement = runCatching {
+                    json.parseToJsonElement(item.payloadJson)
+                }.getOrElse { JsonObject(emptyMap()) }
+                buildJsonObject {
+                    put("client_mutation_id", JsonPrimitive(item.clientMutationId))
+                    put("endpoint", JsonPrimitive(item.endpoint))
+                    put("payload", payloadElement)
+                }
+            }
+        )
+        val body = buildJsonObject { put("mutations", arr) }.toString()
+        val raw = postJson(baseUrl, "/api/v1/sync", body, token)
+        return json.decodeFromString(raw)
+    }
+}

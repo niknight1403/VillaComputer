@@ -1,0 +1,391 @@
+package com.villacomputer.app.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.villacomputer.app.data.RepoResult
+import com.villacomputer.app.data.VillaLocalDatabase
+import com.villacomputer.app.data.VillaRepository
+import com.villacomputer.app.model.*
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class PrimaryTab(val label: String) {
+    DASHBOARD("Übersicht"),
+    NODES("Nodes"),
+    JOBS("Jobs"),
+    LOGS("Logs"),
+    MORE("Mehr"),
+}
+
+enum class SubModule(val title: String, val subtitle: String) {
+    TOPOLOGY("Infrastruktur-Topologie", "Mesh-Graph · WireGuard & SSH"),
+    CASCADE("API-Cascade & Hunter", "OpenRouter, Groq, Cerebras, Gemini, HF"),
+    RUNNERS("Ephemeral-Runner", "Colab, Kaggle, Lightning AI, HF ZeroGPU"),
+    TUNNELS("Worker & Tunnel", "SSH, WireGuard & mTLS-Verbindungen"),
+    CHECKPOINTS("Checkpoints & Eval", "Modell-Snapshots & Benchmark-Status"),
+    SETTINGS("Einstellungen", "Themes, Intervalle, Auth & Sync-Queue"),
+}
+
+data class VillaUiState(
+    val state: VillaStateResponse,
+    val settings: AppSettings,
+    val user: UserInfo? = null,
+    val isOnline: Boolean = false,
+    val isRefreshing: Boolean = false,
+    val lastSyncTimeSec: Long = 0L,
+    val pendingSyncItems: List<SyncQueueItem> = emptyList(),
+    val dbStats: LocalDbStats = LocalDbStats(false, 0L, 0, 0, 0),
+    val bannerMessage: String? = null,
+    val cascadeTrace: List<String> = emptyList(),
+    val cpuHistory: List<Float> = emptyList(),
+    val gpuHistory: List<Float> = emptyList(),
+    val latencyHistory: List<Float> = emptyList(),
+    val selectedTab: PrimaryTab = PrimaryTab.DASHBOARD,
+    val previousTab: PrimaryTab = PrimaryTab.MORE,
+    val activeSubModule: SubModule? = null,
+    val logSourceFilter: String? = null,
+    val showAlertsSheet: Boolean = false,
+)
+
+class VillaViewModel(application: Application) : AndroidViewModel(application) {
+    private val db = VillaLocalDatabase(application)
+    private val repo = VillaRepository(db)
+
+    private val initialSettings = repo.loadSettings()
+    private val initialSnapshot = repo.loadCachedState()
+
+    private val _uiState = MutableStateFlow(
+        VillaUiState(
+            state = initialSnapshot,
+            settings = initialSettings,
+            user = if (repo.loadToken() != null) repo.loadUser() else null,
+            pendingSyncItems = repo.loadPendingSync(),
+            dbStats = repo.getDbStats(),
+            lastSyncTimeSec = repo.getDbStats().lastSyncEpochSec,
+        )
+    )
+    val uiState: StateFlow<VillaUiState> = _uiState.asStateFlow()
+
+    private var pollingJob: Job? = null
+
+    init {
+        refreshNow()
+        restartPollingLoop()
+    }
+
+    fun selectTab(tab: PrimaryTab) {
+        _uiState.update { it.copy(selectedTab = tab, activeSubModule = null) }
+    }
+
+    fun openSubModule(module: SubModule) {
+        _uiState.update {
+            it.copy(
+                previousTab = if (it.activeSubModule == null) it.selectedTab else it.previousTab,
+                selectedTab = PrimaryTab.MORE,
+                activeSubModule = module,
+            )
+        }
+    }
+
+    fun closeSubModule() {
+        _uiState.update {
+            it.copy(
+                selectedTab = it.previousTab,
+                activeSubModule = null,
+            )
+        }
+    }
+
+    fun openLogsForNode(nodeId: String) {
+        _uiState.update {
+            it.copy(
+                selectedTab = PrimaryTab.LOGS,
+                activeSubModule = null,
+                logSourceFilter = nodeId,
+            )
+        }
+    }
+
+    fun setLogSourceFilter(source: String?) {
+        _uiState.update { it.copy(logSourceFilter = source) }
+    }
+
+    fun setShowAlertsSheet(show: Boolean) {
+        _uiState.update { it.copy(showAlertsSheet = show) }
+    }
+
+    fun dismissBanner() {
+        _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    fun dismissCascadeTrace() {
+        _uiState.update { it.copy(cascadeTrace = emptyList()) }
+    }
+
+    private fun restartPollingLoop() {
+        pollingJob?.cancel()
+        val intervalSec = _uiState.value.settings.refreshIntervalSeconds
+        if (intervalSec <= 0) return
+        pollingJob = viewModelScope.launch {
+            while (isActive) {
+                delay(intervalSec * 1000L)
+                refreshNow(silent = true)
+            }
+        }
+    }
+
+    fun refreshNow(silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _uiState.update { it.copy(isRefreshing = true) }
+            when (val res = repo.ensureSessionAndRefresh(_uiState.value.settings)) {
+                is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
+                is RepoResult.Error -> {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshing = false,
+                            isOnline = false,
+                            user = repo.loadUser(),
+                            pendingSyncItems = repo.loadPendingSync(),
+                            dbStats = repo.getDbStats(),
+                            bannerMessage = if (silent) it.bannerMessage else "Offline-Modus (SQLite-Cache): ${res.message}",
+                        )
+                    }
+                }
+                is RepoResult.OfflineQueued -> Unit
+            }
+        }
+    }
+
+    fun flushSyncQueue() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshing = true) }
+            when (val res = repo.flushSyncQueue(_uiState.value.settings)) {
+                is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
+                is RepoResult.Error -> _uiState.update {
+                    it.copy(
+                        isRefreshing = false,
+                        isOnline = false,
+                        pendingSyncItems = repo.loadPendingSync(),
+                        bannerMessage = "Sync fehlgeschlagen: ${res.message}",
+                    )
+                }
+                is RepoResult.OfflineQueued -> Unit
+            }
+        }
+    }
+
+    private fun applyNewState(
+        newState: VillaStateResponse,
+        isOnline: Boolean,
+        message: String? = null,
+        trace: List<String> = emptyList(),
+    ) {
+        _uiState.update { curr ->
+            val liveNodes = newState.nodes.filter { it.status == "ONLINE" && it.lastHeartbeatAt > 0L }
+            val cpuNext = if (liveNodes.isNotEmpty()) {
+                (curr.cpuHistory + newState.summary.avgCpuPct.toFloat()).takeLast(16)
+            } else {
+                emptyList()
+            }
+            val liveGpuNodes = liveNodes.filter { it.vramTotalGb > 0.0 }
+            val gpuNext = if (liveGpuNodes.isNotEmpty()) {
+                (curr.gpuHistory + newState.summary.avgGpuPct.toFloat()).takeLast(16)
+            } else {
+                emptyList()
+            }
+            val activeLat = newState.cascadeProviders
+                .firstOrNull { it.enabled == 1 && it.status == "AKTIV" }
+                ?.latencyMs?.toFloat()
+            val latNext = if (activeLat != null) {
+                (curr.latencyHistory + activeLat).takeLast(16)
+            } else {
+                emptyList()
+            }
+
+            curr.copy(
+                state = newState,
+                user = newState.user ?: curr.user ?: repo.loadUser(),
+                isOnline = isOnline,
+                isRefreshing = false,
+                lastSyncTimeSec = if (isOnline) System.currentTimeMillis() / 1000L else curr.lastSyncTimeSec,
+                pendingSyncItems = repo.loadPendingSync(),
+                dbStats = repo.getDbStats(),
+                bannerMessage = message ?: curr.bannerMessage,
+                cascadeTrace = if (trace.isNotEmpty()) trace else curr.cascadeTrace,
+                cpuHistory = cpuNext,
+                gpuHistory = gpuNext,
+                latencyHistory = latNext,
+            )
+        }
+    }
+
+    fun createJob(title: String, jobType: String, priority: String, nodeId: String, routeLabel: String, checkpointEnabled: Boolean) {
+        viewModelScope.launch {
+            runMutation(
+                "/api/v1/jobs",
+                mapOf("title" to title, "job_type" to jobType, "priority" to priority, "node_id" to nodeId, "route_label" to routeLabel, "checkpoint_enabled" to checkpointEnabled),
+                "Job erstellen: $title",
+            )
+        }
+    }
+
+    fun performJobAction(jobId: String, action: String) {
+        viewModelScope.launch {
+            val label = when (action) {
+                "pause" -> "Job pausieren ($jobId)"
+                "resume" -> "Job fortsetzen ($jobId)"
+                "cancel" -> "Job abbrechen ($jobId)"
+                else -> "Job wiederholen ($jobId)"
+            }
+            runMutation("/api/v1/jobs/action", mapOf("job_id" to jobId, "action" to action), label)
+        }
+    }
+
+    fun performNodeAction(nodeId: String, action: String) {
+        viewModelScope.launch {
+            val label = when (action) {
+                "heartbeat" -> "Node-Heartbeat ($nodeId)"
+                "maintenance_toggle" -> "Wartungsmodus umschalten ($nodeId)"
+                else -> "Node-Agent neustarten ($nodeId)"
+            }
+            runMutation("/api/v1/nodes/action", mapOf("node_id" to nodeId, "action" to action), label)
+        }
+    }
+
+    fun updateCascadeProvider(providerId: String, enabled: Boolean, priority: Int, defaultModel: String) {
+        viewModelScope.launch {
+            runMutation(
+                "/api/v1/cascade/update",
+                mapOf("provider_id" to providerId, "enabled" to enabled, "priority" to priority, "default_model" to defaultModel),
+                "Cascade-Provider aktualisieren ($providerId)",
+            )
+        }
+    }
+
+    fun toggleRoutingRule(ruleId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            runMutation("/api/v1/cascade/update", mapOf("rule_id" to ruleId, "enabled" to enabled), "Routing-Regel ändern ($ruleId)")
+        }
+    }
+
+    fun testCascade() {
+        viewModelScope.launch { runMutation("/api/v1/cascade/test", emptyMap(), "Free-Route-Hunter Cascade testen") }
+    }
+
+    fun registerRunner(platform: String, runnerName: String, gpuSpec: String, remainingMinutes: Int) {
+        viewModelScope.launch {
+            runMutation(
+                "/api/v1/runners/register",
+                mapOf("platform" to platform, "runner_name" to runnerName, "gpu_spec" to gpuSpec, "remaining_minutes" to remainingMinutes),
+                "Runner registrieren ($platform)",
+            )
+        }
+    }
+
+    fun sendRunnerHeartbeat(runnerId: String, action: String = "heartbeat") {
+        viewModelScope.launch {
+            val label = when (action) {
+                "prepare_handoff" -> "Übergabe starten ($runnerId)"
+                "complete_handoff" -> "Übergabe abschließen ($runnerId)"
+                else -> "Runner-Heartbeat ($runnerId)"
+            }
+            runMutation("/api/v1/runners/heartbeat", mapOf("runner_id" to runnerId, "action" to action), label)
+        }
+    }
+
+    fun tunnelAction(tunnelId: String, action: String) {
+        viewModelScope.launch {
+            val label = if (action == "rotate_keys") "Tunnel-Schlüssel rotieren ($tunnelId)" else "Tunnel prüfen ($tunnelId)"
+            runMutation("/api/v1/tunnels/action", mapOf("tunnel_id" to tunnelId, "action" to action), label)
+        }
+    }
+
+    fun handoffCheckpoint(checkpointId: String, targetRunner: String) {
+        viewModelScope.launch {
+            runMutation(
+                "/api/v1/checkpoints/handoff",
+                mapOf("checkpoint_id" to checkpointId, "target_runner" to targetRunner),
+                "Checkpoint übernehmen ($checkpointId → $targetRunner)",
+            )
+        }
+    }
+
+    fun acknowledgeAlert(alertId: String? = null, ackAll: Boolean = false) {
+        viewModelScope.launch {
+            val payload = if (ackAll) mapOf("all" to true) else mapOf("alert_id" to alertId)
+            runMutation("/api/v1/alerts/ack", payload, "Alarmierung bestätigen")
+        }
+    }
+
+    private suspend fun runMutation(
+        endpoint: String,
+        payload: Map<String, Any?>,
+        descriptionDe: String,
+    ) {
+        val curr = _uiState.value
+        when (
+            val res = repo.executeMutation(
+                settings = curr.settings,
+                currentState = curr.state,
+                endpoint = endpoint,
+                payloadWithoutMutationId = payload,
+                descriptionDe = descriptionDe,
+            )
+        ) {
+            is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message, trace = res.trace)
+            is RepoResult.OfflineQueued -> applyNewState(res.data, isOnline = false, message = res.message)
+            is RepoResult.Error -> _uiState.update { it.copy(user = repo.loadUser(), bannerMessage = res.message) }
+        }
+    }
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_uiState.value.settings)
+        repo.saveSettings(next)
+        val intervalChanged = next.refreshIntervalSeconds != _uiState.value.settings.refreshIntervalSeconds
+        _uiState.update { it.copy(settings = next) }
+        if (intervalChanged) restartPollingLoop()
+    }
+
+    fun testBackendHealth() {
+        viewModelScope.launch {
+            when (val res = repo.testHealth(_uiState.value.settings.baseUrl)) {
+                is RepoResult.Live -> _uiState.update { it.copy(isOnline = true, bannerMessage = res.message) }
+                is RepoResult.Error -> _uiState.update { it.copy(isOnline = false, bannerMessage = res.message) }
+                is RepoResult.OfflineQueued -> Unit
+            }
+        }
+    }
+
+    fun login(username: String, password: String) {
+        viewModelScope.launch {
+            when (val res = repo.login(_uiState.value.settings, username, password)) {
+                is RepoResult.Live -> {
+                    _uiState.update { it.copy(user = res.data, bannerMessage = res.message) }
+                    refreshNow()
+                }
+                is RepoResult.Error -> _uiState.update { it.copy(user = repo.loadUser(), bannerMessage = res.message) }
+                is RepoResult.OfflineQueued -> Unit
+            }
+        }
+    }
+
+    fun logout() {
+        viewModelScope.launch {
+            repo.logout(_uiState.value.settings)
+            _uiState.update {
+                it.copy(
+                    user = null,
+                    isOnline = false,
+                    bannerMessage = "Abgemeldet – Token lokal und auf dem Server widerrufen.",
+                )
+            }
+        }
+    }
+}

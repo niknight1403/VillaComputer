@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "source": "VillaComputer-Backup.zip inspected 2026-12-14",
+  "features": [
+    {"id":"android-compose-app","status":"IMPLEMENTED","evidence":"android/app/src/main; package com.villacomputer.app"},
+    {"id":"offline-cache-and-queue","status":"IMPLEMENTED","evidence":"VillaLocalDatabase.kt"},
+    {"id":"php-sqlite-api","status":"IMPLEMENTED","evidence":"backend/work/api.php and lib/*.php"},
+    {"id":"backend-source-parity","status":"VERIFIED","evidence":"work and site source trees are synchronized by reviewed file copies; only site/data is environment-specific"},
+    {"id":"real-worker-enrollment-and-heartbeat","status":"NOT_IMPLEMENTED","evidence":"No authenticated worker protocol found"},
+    {"id":"real-job-scheduler-and-process-control","status":"NOT_CONFIGURED","evidence":"Production mutations now return 503; no worker runtime exists"},
+    {"id":"live-hardware-telemetry","status":"NOT_CONFIGURED","evidence":"Seed initialization removed; API reports zero verified workers until authenticated telemetry exists"},
+    {"id":"real-llm-inference","status":"NOT_CONFIGURED","evidence":"Mutation routes now reject until a real provider runtime is configured"},
+    {"id":"ollama-studio","status":"NOT_CONFIGURED","evidence":"No Ollama client/config found in inspected sources"},
+    {"id":"training-and-evaluation","status":"NOT_CONFIGURED","evidence":"No training/evaluation runtime; old seed records are no longer exposed"},
+    {"id":"runner-platform-connectors","status":"NOT_CONFIGURED","evidence":"No verifiable provider connection or compliance-aware runtime"},
+    {"id":"authentication-login","status":"PARTIAL","evidence":"Demo route removed; new token hashes and per-IP/account throttling added; bootstrap, refresh, full legacy-token cleanup and RBAC remain incomplete"},
+    {"id":"rbac-and-user-isolation","status":"NOT_IMPLEMENTED","evidence":"State/mutations read shared tables; no resource ownership policy"},
+    {"id":"android-keystore-token-storage","status":"PARTIAL","evidence":"New session tokens use Android Keystore AES-GCM; old plaintext cache entries are invalidated at read; no Android instrumented Keystore test"},
+    {"id":"secure-database-http-boundary","status":"BLOCKED","evidence":"Database/backup deny rules added to supplied Nginx template; effective production config remains unverified"},
+    {"id":"automated-android-tests","status":"PARTIAL","evidence":"Robolectric unit tests cover UI launch/cache/url/settings and seeded fixture assertions"},
+    {"id":"backend-tests","status":"NOT_IMPLEMENTED","evidence":"No backend tests in archive"},
+    {"id":"production-release","status":"BLOCKED","evidence":"Unsigned APK only; no green gates, signing provenance, live acceptance, or deployment verification"},
+    {"id":"free-route-provider-integration","status":"NOT_CONFIGURED","evidence":"Provider rows are hardcoded seed records; no integration secrets/runtime"},
+    {"id":"zero-cost-budget-guardian","status":"NOT_IMPLEMENTED","evidence":"No verified current quotas, live billing checks, or resource enforcement"}
+  ]
+}
