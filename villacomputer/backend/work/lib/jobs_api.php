@@ -19,6 +19,7 @@ require_once __DIR__ . '/enrollment.php';
 require_once __DIR__ . '/job_state.php';
 require_once __DIR__ . '/optimization_reviews.php';
 require_once __DIR__ . '/optimization_dispatch.php';
+require_once __DIR__ . '/worker_performance.php';
 
 const VC_WORKER_ID_PATTERN = '/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D';
 const VC_JOB_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
@@ -97,6 +98,8 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
         return;
     }
     $store = new JobStore($pdo);
+    // Generic routes share the same access, heartbeat and intake tables.
+    vc_compute_schema($pdo);
 
     // ---- worker protocol -------------------------------------------------
     if ($path === '/api/v1/worker/claim') {
@@ -189,6 +192,12 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
 
     // ---- user surface ----------------------------------------------------
     $user = auth_require_user();
+
+    if ($path === '/api/v1/jobs/worker-performance') {
+        vc_require_admin($user);
+        if ($method !== 'GET') json_out(['ok' => false, 'error' => 'Methode nicht erlaubt.'], 405);
+        json_out(['ok' => true, 'performance' => vc_worker_performance($pdo, time())]);
+    }
 
     if ($path === '/api/v1/jobs/optimization-policy') {
         vc_require_admin($user);
