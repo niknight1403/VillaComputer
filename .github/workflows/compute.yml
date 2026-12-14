@@ -24,5 +24,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - working-directory: villacomputer/android
-        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug
+        run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug

@@ -36,6 +36,11 @@ android {
         jvmTarget = "17"
     }
     testOptions {
+        unitTests.all {
+            if (System.getenv("GITHUB_ACTIONS") == "true") {
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+            }
+        }
         unitTests.isIncludeAndroidResources = true
         unitTests.isReturnDefaultValues = true
     }
