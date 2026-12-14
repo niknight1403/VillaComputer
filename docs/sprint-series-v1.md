@@ -241,11 +241,18 @@ Offline-Zustand und seine Einstellungen sichtbar sein. Ein erkannter
 App-Absturz lässt die Prüfung fehlschlagen. Das ist keine Abnahme am
 physischen Handy, kein Upgrade und kein Live-Login.
 
-## Nächste Kandidaten
+Nachweis 016: [PR #37](https://github.com/niknight1403/VillaComputer/pull/37),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49364733729).
+Der separat heruntergeladene Android-Nachweis bestätigt SHA-256, Kaltstart
+und sichtbares Offline-Dashboard am exakten Merge-Commit.
 
-017: Gerätetest um die Einstellungen und kontrollierte
-Serveradressen-Validierung erweitern, ohne Produktionsanmeldung.
-Bei fehlender Emulatorfähigkeit unabhängige Regressionen zuerst.
+## 017 – Ungültige Adresse im Emulator abweisen
+
+Der Geräte-Smoke-Test navigiert ohne Netz und ohne Anmeldung vom Dashboard
+zu den Einstellungen. Er trägt eine ungültige HTTP-Adresse ein, prüft die
+sichtbare Fehlermeldung und kontrolliert nach einem App-Neustart, dass die
+vorherige HTTPS-Konfiguration erhalten blieb. XML und Screenshot belegen
+den Zustand. Kein Produktivserver und kein physisches Gerät werden benutzt.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
