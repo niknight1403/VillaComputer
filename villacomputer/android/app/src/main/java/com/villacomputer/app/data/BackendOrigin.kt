@@ -11,6 +11,7 @@ internal fun parseBackendOrigin(input: String): HttpUrl? {
     val candidate = input.trim()
     val uri = runCatching { URI(candidate) }.getOrNull() ?: return null
     if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawAuthority.isNullOrEmpty() ||
+        uri.rawAuthority.endsWith(":") || '%' in uri.rawAuthority ||
         '@' in candidate || uri.rawPath !in setOf("", "/") ||
         uri.rawQuery != null || uri.rawFragment != null
     ) return null

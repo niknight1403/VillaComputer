@@ -18,12 +18,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def endpoint(origin, path):
+    origin = origin.strip()
+    if any(c.isspace() or ord(c) < 32 or c in "?#\\%" for c in origin):
+        raise ValueError("Ungültige Zeichen in der Serveradresse.")
     parts = urllib.parse.urlsplit(origin)
     if (parts.scheme != "https" or not parts.hostname or parts.username is not None
             or parts.password is not None or parts.path not in ("", "/")
-            or parts.query or parts.fragment):
+            or parts.port == 0 or parts.netloc.endswith(":")):
         raise ValueError("Eine HTTPS-Ursprungsadresse ohne Pfad oder Zugangsdaten ist erforderlich.")
-    return origin.rstrip("/") + "/api.php?" + urllib.parse.urlencode({"route": path})
+    return "https://" + parts.netloc + "/api.php?" + urllib.parse.urlencode({"route": path})
 
 
 def read(origin, path):
@@ -44,7 +47,7 @@ def read(origin, path):
         return response.status, body
 
 
-def verify(health, policy):
+def verify_health(health):
     problems = []
     code, body = health
     version = body.get("schema_version")
@@ -61,25 +64,32 @@ def verify(health, policy):
         problems.append(f"Health: Schema {label}; mindestens 1.3 erforderlich.")
     if not isinstance(body.get("capabilities"), dict):
         problems.append("Health: keine bestätigten Angaben zu Laufzeitfunktionen.")
+    return problems
+
+
+def verify_policy(policy):
+    problems = []
     code, body = policy
     if code != 401 or body.get("ok") is not False:
         problems.append(f"Autopilot: geschützte Policy-Route muss ohne Anmeldung HTTP 401 liefern, erhalten: {code}.")
     return problems
 
 
+def verify(health, policy):
+    return verify_health(health) + verify_policy(policy)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("https_origin", help="HTTPS origin as configured in the Android app")
     args = parser.parse_args()
-    checks = []
-    errors = []
-    for path in (HEALTH, POLICY):
+    problems = []
+    for path, validate in ((HEALTH, verify_health), (POLICY, verify_policy)):
         try:
-            checks.append(read(args.https_origin, path))
+            problems.extend(validate(read(args.https_origin, path)))
         except (OSError, ValueError) as error:
-            errors.append(f"{path}: {error}")
-            checks.append((0, {}))
-    problems = errors + verify(*checks)
+            message = str(error)
+            problems.append(message if message.startswith(path + ":") else f"{path}: {message}")
     if problems:
         for problem in problems:
             print(problem, file=sys.stderr)

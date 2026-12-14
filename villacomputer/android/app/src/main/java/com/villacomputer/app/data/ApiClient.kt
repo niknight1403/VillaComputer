@@ -41,7 +41,9 @@ object ApiClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     fun buildRouteUrl(baseUrl: String, route: String): String {
-        val cleanBase = (baseUrl.ifBlank { BuildConfig.API_BASE_URL }).trimEnd('/')
+        val cleanBase = requireNotNull(parseBackendOrigin(baseUrl.ifBlank { BuildConfig.API_BASE_URL })) {
+            INVALID_BACKEND_ADDRESS
+        }.toString().removeSuffix("/")
         val normalizedRoute = if (route.startsWith("/")) route else "/$route"
         val encoded = URLEncoder.encode(normalizedRoute, "UTF-8")
         return "$cleanBase/api.php?route=$encoded"
@@ -98,10 +100,7 @@ object ApiClient {
     }
 
     internal fun healthRequest(baseUrl: String): Request {
-        val origin = requireNotNull(parseBackendOrigin(baseUrl.ifBlank { BuildConfig.API_BASE_URL })) {
-            INVALID_BACKEND_ADDRESS
-        }
-        return Request.Builder().url(buildRouteUrl(origin.toString(), "/api/v1/health"))
+        return Request.Builder().url(buildRouteUrl(baseUrl, "/api/v1/health"))
             .header("Accept", "application/json").get().build()
     }
 

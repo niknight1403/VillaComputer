@@ -64,3 +64,37 @@ jobs:
           path: villacomputer/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+  connection-beta:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/connection-1.0.1-beta.1'
+    needs: [backend, android]
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: VillaComputer-debug
+          path: apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: VillaComputer-site
+          path: site
+      - name: Verify and publish the test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd site && sha256sum -c SHA256SUMS)
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$tools" verify --verbose apk/app-debug.apk
+          "${tools%/*}/aapt" dump badging apk/app-debug.apk > manifest.txt
+          grep -F "package: name='com.villacomputer.app.debug' versionCode='2' versionName='1.0.1-beta.1'" manifest.txt
+          mv apk/app-debug.apk VillaComputer-1.0.1-beta.1-debug.apk
+          mv site/VillaComputer-site.zip .
+          sha256sum VillaComputer-1.0.1-beta.1-debug.apk VillaComputer-site.zip > SHA256SUMS
+          gh release create v1.0.1-beta.1 --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title 'VillaComputer 1.0.1 Beta 1 – Android-Verbindung' \
+            --notes 'Testversion mit separater Android-App-ID und Debug-Signatur. Nur mit Testdaten verwenden. Die App prüft HTTPS-Adressen vor dem Speichern und vor API-Aufrufen. Die Serverdiagnose unterscheidet Transportfehler von inkompatiblen Antworten. Enthält das geprüfte PHP-Paket für eigene Testserver. Keine Produktionsfreigabe. Live-Backend, Worker und KI sind nicht abgenommen.' \
+            VillaComputer-1.0.1-beta.1-debug.apk VillaComputer-site.zip SHA256SUMS
