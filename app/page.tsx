@@ -1,5 +1,6 @@
 import styles from './dashboard.module.css'
 import { InstallApp } from '@/components/install-app'
+import { ProjectInventory } from '@/components/project-inventory'
 
 import audit from '@/RELEASE_GATE.json'
 
@@ -37,6 +38,7 @@ const repo = 'https://github.com/niknight1403/VillaComputer'
 const navigation = [
   { href: '#overview', label: 'Übersicht', path: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
   { href: '#services', label: 'Dienste', path: 'M4 4h16v6H4z M4 14h16v6H4z M7 7h1 M7 17h1' },
+  { href: '#portfolio', label: 'Projekte', path: 'M3 7h7l2 2h9v10H3z M3 7V5h7l2 2h9v2' },
   { href: '#audit', label: 'Audit', path: 'M12 3 21 7v5c0 5-9 9-9 9s-9-4-9-9V7z M12 8v5 M12 16h.01' },
   { href: '#release', label: 'Release', path: 'M5 8h14v12H5z M3 4h18v4H3z M10 12h4' },
 ]
@@ -78,6 +80,7 @@ export default function Page() {
             })}
           </div>
         </section>
+        <ProjectInventory />
         <section className={styles.section} id="release" aria-labelledby="release-title">
           <div className={styles.gate}>
             <div className={styles.gateTop}><h2 id="release-title">Produktionsfreigabe</h2><span className={styles.badge} data-status={released ? 'VERIFIED' : 'BLOCKED'}>{released ? 'Freigegeben' : 'Blockiert'}</span></div>

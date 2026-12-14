@@ -186,9 +186,23 @@ der Worker sie nicht liefert. Messwerte sind ein Zeitstempel-Snapshot,
 keine Live-Metrik. Die Integrationsprüfung verwendet ein isoliertes
 PHP/SQLite-Backend, Einmalcodes und einen echten lokalen Python-Worker.
 
+Nachweis 013: [PR #34](https://github.com/niknight1403/VillaComputer/pull/34),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49360061534).
+Backend und Android grün; der Branch-Nachweis enthält 22 Android-Tests,
+darunter vier Diagnose-Tests.
+
+## 014 – Lokale Projektberichte ohne vorgetäuschte Live-Daten
+
+Die mobile Web-App unterscheidet keinen Bericht, leer, unvollständig,
+geladen und ungültig. Sie liest das tatsächliche VillaComputer-Format
+einer Dateianalyse lokal im Tab, zeigt erkannte Build-Dateien und warnt
+bei konkurrierenden npm-/pnpm-Lockdateien. Ein ungültiger neuer Import
+ersetzt frühere Werte durch einen Fehlerstatus. Es gibt keine Übertragung,
+Speicherung oder automatische GitHub-Verbindung.
+
 ## Nächste Kandidaten
 
-014: Portfolio-Oberfläche und ehrliche leere Zustände; danach APK-Nachweise.
+015: APK-Identität, Prüfsummen und vorhandene Signatur-/Upgrade-Nachweise.
 Bereits integrierte parallele Arbeit nicht wiederholen oder doppelt zählen.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
