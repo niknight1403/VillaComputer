@@ -250,6 +250,33 @@ check($s === 403, "another user cannot read the job (got $s)", $failures, $passe
 [$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/jobs', $workerKey, '');
 check($s === 401, "a worker key is not a session token (got $s)", $failures, $passes);
 
+// --- credit-bearing Astra jobs cannot be silently retried ----------------
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs', $token,
+    '{"id":"credit-bad","kind":"llm_inference","payload":{"model":"gpt-6.3-astra"},"max_attempts":2}');
+check($s === 422 && $store->get('credit-bad') === null, 'Astra credits rejects multiple attempts at creation', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs', $token,
+    '{"id":"credit-one","kind":"llm_inference","payload":{"model":"gpt-6.3-astra"},"max_attempts":1}');
+check($s === 201, 'explicit single-attempt credit job accepted', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey,
+    '{"worker":"w-route","kinds":["llm_inference"]}');
+$c = json_decode($b, true);
+check($s === 200 && ($c['job']['id'] ?? '') === 'credit-one' && ($c['job']['attempts'] ?? 0) === 1,
+    'credit job leased exactly once', $failures, $passes);
+call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/credit-one/events', $workerKey,
+    '{"worker":"w-route","event_id":"credit-start","type":"started"}');
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/credit-one/events', $workerKey,
+    '{"worker":"w-route","event_id":"credit-fail","type":"finished","ok":false,"error_class":"transient","error_message":"response lost"}');
+check($s === 200 && $store->get('credit-one')['state'] === JOB_FAILED, 'credit job does not retry transient failure', $failures, $passes);
+foreach (['restart', 'requeue'] as $action) {
+    [$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/credit-one/' . $action, $token, '');
+    check($s === 409 && (int)$store->get('credit-one')['attempts'] === 1,
+        'credit job blocks ' . $action, $failures, $passes);
+}
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey,
+    '{"worker":"w-route","kinds":["llm_inference"]}');
+check($s === 200 && json_decode($b, true)['job'] === null, 'failed credit job cannot be claimed again', $failures, $passes);
+
 echo "\n$passes passed, $failures failed\n";
 
 // clean up the temporary database

@@ -270,6 +270,14 @@ final class JobStore {
         return $target;
     }
 
+    /** Exact Astra model can spend existing credits; never silently replay it. */
+    private static function isCreditJob(array $job): bool {
+        if (($job['kind'] ?? '') !== 'llm_inference') return false;
+        $payload = $job['payload'] ?? null;
+        if (is_string($payload)) $payload = json_decode($payload, true);
+        return is_array($payload) && ($payload['model'] ?? null) === 'gpt-6.3-astra';
+    }
+
     public function create(
         string $jobId,
         int $maxAttempts,
@@ -280,6 +288,9 @@ final class JobStore {
     ): void {
         if (!job_kind_valid($kind)) {
             throw new JobTransitionException("Invalid job kind '$kind'");
+        }
+        if (self::isCreditJob(['kind' => $kind, 'payload' => $payload]) && $maxAttempts !== 1) {
+            throw new JobTransitionException('Astra credit jobs require exactly one attempt');
         }
         $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if ($encoded === false || strlen($encoded) > 16384) {
@@ -377,8 +388,13 @@ final class JobStore {
             }
 
             $from = (string)$job['state'];
+            $credit = self::isCreditJob($job);
+            if ($credit && $type === JOB_EVENT_LEASE &&
+                ((int)$job['attempts'] !== 0 || (int)$job['max_attempts'] !== 1)) {
+                throw new JobTransitionException('Astra credit job has no permitted lease');
+            }
             $to = job_next_state($from, $type, $data + [
-                'attempts_left' => (int)$job['max_attempts'] - (int)$job['attempts'],
+                'attempts_left' => $credit ? 0 : (int)$job['max_attempts'] - (int)$job['attempts'],
             ]);
 
             $leaseUntil = null;
@@ -469,6 +485,9 @@ final class JobStore {
             if ($action === 'cancel') {
                 $to = job_request_cancel($from);
             } elseif ($action === 'restart') {
+                if (self::isCreditJob($job)) {
+                    throw new JobTransitionException('Astra credit jobs cannot be restarted; reconcile usage and create a new job explicitly');
+                }
                 $to = job_request_restart($from, (int)$job['attempts'], (int)$job['max_attempts']);
             } else {
                 throw new JobTransitionException("Unknown action '$action'");
@@ -514,6 +533,11 @@ final class JobStore {
             $placeholders = implode(',', array_fill(0, count($wanted), '?'));
             $query = $this->pdo->prepare(
                 "SELECT id, attempts FROM jobs WHERE state = ? AND kind IN ($placeholders)
+                 AND (kind != 'llm_inference' OR
+                      COALESCE(json_extract(payload, '$.model'), '') != 'gpt-6.3-astra' OR
+                      (attempts = 0 AND max_attempts = 1 AND NOT EXISTS (
+                          SELECT 1 FROM job_events WHERE job_id = jobs.id AND type = 'lease'
+                      )))
                  ORDER BY updated_at ASC, rowid ASC LIMIT 1"
             );
             $query->execute(array_merge([JOB_QUEUED], $wanted));
@@ -611,6 +635,9 @@ final class JobStore {
             $job = $this->get($jobId);
             if ($job === null) {
                 throw new JobTransitionException("Unknown job '$jobId'");
+            }
+            if (self::isCreditJob($job)) {
+                throw new JobTransitionException('Astra credit jobs cannot be requeued; reconcile usage and create a new job explicitly');
             }
             if ($job['state'] !== JOB_FAILED || $job['dead_lettered_at'] === null) {
                 throw new JobTransitionException("Only dead-lettered jobs can be requeued, not state '{$job['state']}'");

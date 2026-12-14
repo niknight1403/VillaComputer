@@ -253,6 +253,19 @@ class TestGenericJobs(unittest.TestCase):
         self.assertIsNone(worker.claim(["software_build", "llm_inference"]))
         self.assertEqual(self.server.requests, [])  # no request for work it cannot do
 
+    def test_credit_worker_refuses_replayed_attempt(self):
+        worker = Worker(self.url, "node-1", KEY)
+        with patch.object(worker, "llm") as llm:
+            job = {"kind": "llm_inference", "payload": {"model": "gpt-6.3-astra",
+                   "messages": [{"role": "user", "content": "Hello"}]},
+                   "attempts": 2, "max_attempts": 1}
+            with self.assertRaisesRegex(Exception, "CREDIT_JOB_REQUIRES_SINGLE_ATTEMPT"):
+                worker.run(job)
+            llm.complete.assert_not_called()
+            job["attempts"] = 1
+            worker.run(job)
+            llm.complete.assert_called_once()
+
     def test_claim_rejects_a_bogus_job(self):
         worker = Worker(self.url, "node-1", KEY)
         for job in [dict(generic_job(), kind="shell"), dict(generic_job(), id="bad/id"),
