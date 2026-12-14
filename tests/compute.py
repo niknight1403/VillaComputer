@@ -124,6 +124,8 @@ def run(directory, shared):
         general = call('state', token=token)['jobs'][0]
         assert general['status'] == 'WARTEND' and general['state'] == 'QUEUED'
         assert all(isinstance(general[k], str) for k in ('title', 'job_type', 'priority'))
+        # The public view must describe the real queue, not a placeholder label.
+        assert general['job_type'] == 'generic' and general['priority'] == 'FIFO'
         for i in range(2):
             job = call('compute/jobs', {'kind': 'diagnostics'}, token, 201)
             if i == 0:
