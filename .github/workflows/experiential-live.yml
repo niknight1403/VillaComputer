@@ -1,0 +1,43 @@
+name: Experiential live acceptance
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: experiential-live-acceptance
+  cancel-in-progress: false
+jobs:
+  live:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Real free-only Astra chat and streaming
+        env:
+          EXPLABS_API_KEY: ${{ secrets.EXPLABS_API_KEY }}
+          VC_EXPLABS_MODELS: gpt-6.3-astra:free
+        run: |
+          python3 - <<'PY'
+          import sys
+          from worker.experiential import ExperientialGateway, GatewayError, PREFERRED
+          try:
+              gateway = ExperientialGateway()
+              if PREFERRED not in gateway.discover(refresh=True):
+                  raise GatewayError("ASTRA_FREE_NOT_GRANTED_OR_PRICING_UNVERIFIED")
+              for streaming in (False, True):
+                  result = gateway.complete(
+                      [{"role": "user", "content": "Reply with a short greeting."}],
+                      model=PREFERRED, stream=streaming)
+                  if (result["model"] != PREFERRED or
+                          result["reported_cost_usd"] != 0 or
+                          not isinstance(result["content"], str) or
+                          not result["content"].strip()):
+                      raise GatewayError("LIVE_ACCEPTANCE_FAILED")
+                  print("PASS Astra free, streaming=" + str(streaming) + ", reported USD cost=0")
+          except GatewayError as error:
+              print(error.code, file=sys.stderr)
+              sys.exit(1)
+          PY

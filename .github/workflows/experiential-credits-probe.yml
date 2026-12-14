@@ -1,0 +1,23 @@
+name: Experiential Astra credits probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: experiential-astra-credits-probe
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: One real Astra completion with existing credits
+        env:
+          EXPLABS_API_KEY: ${{ secrets.EXPLABS_API_KEY }}
+          VC_EXPLABS_ALLOW_CREDITS: '1'
+          VC_EXPLABS_MODELS: gpt-6.3-astra:free
+        run: python3 worker/experiential.py --credits-probe

@@ -99,3 +99,26 @@ GitHub-Actions-Lauf sieben Tage als Artefakt VillaComputer-debug bereit.
 Bei einer HTTPS-Bereitstellung kann die Oberfläche über ein unterstütztes Browsermenü zum Startbildschirm hinzugefügt werden. Manifest, Standalone-Anzeige und PNG-Icons sind integriert. Der Installationsbutton erscheint nur, wenn der Browser einen nativen Installationsdialog anbietet. Kein Offline-Cache und keine native APK innerhalb der Web-App; die Oberfläche dokumentiert den Quellcode-Audit, nicht live verbundene Compute-Dienste.
 
 Die GitHub Actions Mobile UI verification prüft den Produktionsbuild, TypeScript, fünf Bildschirmgrößen sowie Manifest und PNG-Icons.
+
+## Experiential Labs: free-only LLM worker
+
+The server-side Python adapter uses the documented https://api.experientiallabs.ai origin. Inject EXPLABS_API_KEY from an authorized server secret store (never in Android, Web, Git, job payloads or logs). No new vault is claimed. The default allowlist is gpt-6.3-astra:free,gpt-6-luna:free; actual availability is account-specific. Override only with exact approved :free IDs via VC_EXPLABS_MODELS. Every route must be returned by GET /v1/models with explicit zero integer values for all four price fields. Missing/unknown prices fail closed. Use a platform-funded, non-BYOK key and disable external paid provider keys. Missing usage cost or a nonzero cost halts the gateway; streaming explicitly requests final usage. Reported cost is in USD. No paid fallback, no payment verification or credit purchase.
+
+Read-only catalog and account quota check: python3 worker/experiential.py --health
+Explicit real minimal inference: python3 worker/experiential.py --probe
+Real SSE probe: python3 worker/experiential.py --stream
+
+Only use an already authorized, funded/verified as necessary, free-only account; card verification itself may cost money and is not automated. Health checks do not prove inference. Unit tests use isolated fixtures, not a live provider.
+
+To enable the existing enrolled worker's llm_inference job kind, explicitly set VC_EXPLABS_ALLOW_DATA=1 after approving external processing of the job content. Add llm_inference to VC_KINDS. An admin can submit POST /api/v1/jobs with an ID, kind llm_inference, max_attempts 1 and payload containing messages, optional allowlisted model, stream boolean and optional OpenAI tool definitions. The provider result is stored in the existing job result; tool calls are returned as data, never automatically executed. Streaming is parsed on the worker; CLI emits deltas, the job API delivers the final result only. DOT UI/live streaming and multi-agent orchestration are not implemented by this increment. Cooldowns are process-local. Provider quota status is read via --health; missing quota/cost telemetry is not fabricated. The provider's :free contract and verified zero prices are the cost boundary. Do not send private source code or secrets without explicit approval of the provider's data policy.
+
+Official references: https://docs.experientiallabs.ai/reference/list-models and https://docs.experientiallabs.ai/kb/free-models and https://docs.experientiallabs.ai/docs/account-api.
+
+Manual live acceptance: after merging to main, add EXPLABS_API_KEY under GitHub Actions repository secrets and run the Experiential live acceptance workflow on main. It sends only a fixed synthetic test prompt to the real provider (not project data); no response body or account details are logged. It fails unless exact Astra Free is listed and both chat and SSE calls succeed at reported USD cost zero. It is not part of ordinary CI and never runs on pull requests.
+
+
+### Explicit Astra on Experiential credits (not the free route)
+
+For the exact model id gpt-6.3-astra, use the same gateway (base URL https://api.experientiallabs.ai/v1, server-side EXPLABS_API_KEY). Set VC_EXPLABS_ALLOW_CREDITS=1 only on an authorized worker that may spend existing credits; keep it unset for free-only operation. Enable external processing with VC_EXPLABS_ALLOW_DATA=1 and opt in to llm_inference in VC_KINDS. Submit an explicit model gpt-6.3-astra with max_attempts=1. The adapter checks the authenticated model list, pins an active public Experiential Cloud deployment from its authenticated provider list, disables gateway retry/fallback, preserves stream and tools, and verifies non-BYOK usage. A missing model in the payload still selects free routes, never the paid lane. Existing free policy is unchanged. Set a spend cap in the Experiential dashboard before enabling the paid worker; the adapter does not implement a monetary cap or buy credits.
+
+Single authorized credit acceptance: after merge to main, configure the GitHub Actions secret EXPLABS_API_KEY and manually run the Experiential Astra credits probe workflow on main. It issues one small completion (128 output-token cap), prints actual text, model, provider, usage and reported USD cost. No paid probe on push or PR. For local execution with the secret injected by your secret manager: VC_EXPLABS_ALLOW_CREDITS=1 python3 worker/experiential.py --credits-probe. A zero charge can reflect a promotion; non-BYOK alone does not prove a credit deduction. No live result is claimed until the probe actually succeeds.
