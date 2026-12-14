@@ -2,7 +2,7 @@ name: VillaComputer live connection
 on:
   push:
     branches:
-      - release/connection-1.0.1-beta.3
+      - release/portfolio-1.0.1-beta.4
       - main
     paths:
       - '.github/workflows/live-connection.yml'

@@ -1,6 +1,6 @@
-# VillaComputer 1.0.1 Beta 3
+# VillaComputer 1.0.1 Beta 4
 
-Die Android-Testversion (Versionscode 4) läuft unter com.villacomputer.app.debug
+Die Android-Testversion (Versionscode 5) läuft unter com.villacomputer.app.debug
 getrennt von der bisherigen App. Sie übernimmt keine Konten oder Serverdaten.
 Bei einer älteren Debug-Installation mit abweichender Signatur kann Android
 ein direktes Update ablehnen. Nur für Testdaten verwenden.
@@ -37,3 +37,21 @@ python3 -I VillaComputer-worker.pyz --once
 
 Bei HTTP 503 ist der Server aktuell nicht verfügbar. Für die Beta einen
 eigenen HTTPS-Testserver verwenden. Keine produktiven Zugangsdaten eingeben.
+
+## Projektanalyse und KI-Routing in Beta 4
+
+Der portable Worker liefert bei file_analysis zusätzlich project.detected,
+project.multiple_node_lockfiles, project.has_readme und project.has_gitignore.
+Die Erkennung nutzt nur reguläre Dateien im angeforderten Verzeichnis.
+Sie liest keine Inhalte und führt keine Projektbefehle aus. Die Hinweise
+belegen weder eine erfolgreiche Installation noch einen erfolgreichen Build.
+
+Das Inventar orientiert sich an villaforge-werkzeug-schmiede/src/toolsmith.js
+und Nexusforge/internal/portfolio/golden_catalog.go. Die Wartezeiten folgen
+dem Prinzip aus Free-Route-hunter/circuit_store.py und den getrennten Zuständen
+in Agentforge2/server/circuit-breaker.mjs. Eigenständige Python-Implementierung
+ohne zusätzliche Laufzeitpakete. Wiederholte temporäre Fehler verdoppeln
+die Pause je freiem Modell bis 30 Minuten. Numerisches Retry-After kann
+die Pause bis auf 24 Stunden verlängern. Ein kostenfrei bestätigter Erfolg
+setzt sie zurück. Zustand pro Worker-Prozess, keine aktive Anbieterabfrage.
+Die Freischaltung von KI-Diensten bleibt separat.

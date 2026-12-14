@@ -184,6 +184,22 @@ def _walk(path, totals, depth=0):
         return
 
 
+# Fixed names only. Never read project metadata, scripts or credentials.
+MANIFESTS = {
+    "package.json": "node", "pnpm-lock.yaml": "pnpm", "package-lock.json": "npm",
+    "pyproject.toml": "python", "requirements.txt": "python", "go.mod": "go",
+    "Cargo.toml": "rust", "composer.json": "php", "build.gradle": "gradle",
+    "build.gradle.kts": "gradle", "Dockerfile": "docker", "app.json": "app-json",
+}
+
+
+def project_inventory(entries):
+    files = {item["name"] for item in entries if item["kind"] == "file"}
+    stacks = sorted({stack for name, stack in MANIFESTS.items() if name in files})
+    return {"detected": stacks, "multiple_node_lockfiles": {"npm", "pnpm"}.issubset(stacks),
+            "has_readme": "README.md" in files, "has_gitignore": ".gitignore" in files}
+
+
 def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=None):
     """Measure a directory inside the authorized workspace.
 
@@ -237,6 +253,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
         "bytes": totals["bytes"],
         "truncated": totals["truncated"],
         "entries": len(entries),
+        "project": project_inventory(entries),
     }
 
 

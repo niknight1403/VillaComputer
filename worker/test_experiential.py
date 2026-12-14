@@ -84,6 +84,32 @@ class GatewayTests(unittest.TestCase):
                 self.gw.complete(self.msg, "gpt-6.3-astra")
             req.assert_not_called()
 
+    def test_free_route_backoff_and_recovery(self):
+        with patch.object(self.gw, "discover", return_value={ASTRA: row()}), \
+                patch("time.monotonic") as clock, patch.object(self.gw, "request", side_effect=[
+                    GatewayError("busy", 503, "100"), GatewayError("busy", 503),
+                    self.reply, GatewayError("rate", 429, "1200")]) as request:
+            for now, until in [(0, 100), (100, 220)]:
+                clock.return_value = now
+                with self.assertRaises(GatewayError):
+                    self.gw.complete(self.msg)
+                self.assertEqual(self.gw.cooldown[ASTRA], until)
+                clock.return_value = until - 1
+                with self.assertRaisesRegex(GatewayError, "NO_VERIFIED_FREE_ROUTE"):
+                    self.gw.complete(self.msg)
+            clock.return_value = 220
+            self.assertEqual(self.gw.complete(self.msg)["content"], "Hi")
+            self.assertFalse(self.gw.backoff)
+            with self.assertRaises(GatewayError):
+                self.gw.complete(self.msg)
+            self.assertEqual(self.gw.cooldown[ASTRA], 1420)
+            self.assertEqual(request.call_count, 4)
+
+    def test_retry_after_is_bounded(self):
+        for raw in ("-1", "nan", "1.5", "1" * 5000, None):
+            self.assertEqual(GatewayError("busy", 503, raw).retry_after, 0)
+        self.assertEqual(GatewayError("busy", 503, "999999").retry_after, 86400)
+
     def test_discovery_only_and_free_fallback(self):
         with patch.object(self.gw, "request", side_effect=[
                 {"data": [row(), row(LUNA), row("paid")]},

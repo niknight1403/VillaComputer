@@ -13,8 +13,8 @@ android {
         applicationId = "com.villacomputer.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.1-beta.3"
+        versionCode = 5
+        versionName = "1.0.1-beta.4"
         buildConfigField("String", "API_BASE_URL", "\"https://villacomputer-api-production.up.railway.app\"")
     }
 
