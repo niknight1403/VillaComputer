@@ -33,6 +33,7 @@ fun DashboardScreen(
     onJobAction: (String, String) -> Unit,
     onOpenAlerts: () -> Unit,
     onRefresh: () -> Unit,
+    onDiagnostics: () -> Unit,
 ) {
     val vc = LocalVillaColors.current
     val summary = ui.state.summary
@@ -83,8 +84,12 @@ fun DashboardScreen(
             }
         }
 
-        // 2. Cluster Overview Card
         item {
+            WorkerPanel(ui, onRefresh, onDiagnostics) { onOpenSubModule(SubModule.SETTINGS) }
+        }
+
+        // Only display cluster health if the separate cluster API reports actual nodes.
+        if (summary.nodesTotal > 0) item {
             CompactCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -162,7 +167,7 @@ fun DashboardScreen(
         }
 
         // 3. Live-Metriken Sparklines
-        item {
+        if (summary.nodesTotal > 0) item {
             CompactCard {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -228,7 +233,7 @@ fun DashboardScreen(
         item {
             CompactCard {
                 val agents = listOf(
-                    Triple("Orchestrator (Hetzner)", ui.state.nodes.firstOrNull { it.type == "HETZNER_MASTER" }?.agentStatus ?: "AKTIV", Icons.Rounded.Hub),
+                    Triple("Orchestrator", ui.state.nodes.firstOrNull { it.type == "HETZNER_MASTER" }?.agentStatus ?: "UNBEKANNT", Icons.Rounded.Hub),
                     Triple("Free-Route-Hunter", ui.state.cascadeProviders.firstOrNull { it.enabled == 1 }?.let { "AKTIV · ${it.name}" } ?: "STANDBY", Icons.AutoMirrored.Rounded.AltRoute),
                     Triple("Checkpoint-Watcher", "${ui.state.checkpoints.size} Gesichert", Icons.Rounded.Save),
                     Triple("Tunnel-Guard (WG/SSH)", "${summary.activeTunnels} Aktiv", Icons.Rounded.VpnKey),
@@ -292,6 +297,65 @@ fun DashboardScreen(
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenSubModule(SubModule.CHECKPOINTS) },
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WorkerPanel(
+    ui: VillaUiState,
+    onRefresh: () -> Unit,
+    onDiagnostics: () -> Unit,
+    onAccount: () -> Unit,
+) {
+    val vc = LocalVillaColors.current
+    CompactCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Worker & Diagnose", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            IconButton(onClick = onRefresh, enabled = !ui.isRefreshing) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Worker aktualisieren", tint = vc.cyan)
+            }
+        }
+        val status = ui.workerStatus
+        when {
+            ui.user?.role != "admin" -> {
+                Text("Für die Rechnerdiagnose ist ein Administratorkonto erforderlich.")
+                TextButton(onClick = onAccount) { Text("Zum Konto") }
+            }
+            !ui.isOnline -> Text(if (ui.isRefreshing) "Verbinde …" else "Keine Verbindung zum Backend.")
+            ui.workerError != null -> Text(ui.workerError, color = vc.amber)
+            status == null -> Text("Warte auf den ersten Worker-Status …")
+            else -> {
+                Text("Stand ${formatClockDe(status.serverTime)}", color = vc.mutedText, fontSize = 12.sp)
+                if (status.workers.isEmpty()) Text("Noch kein Rechner verbunden. Aufträge bleiben in der Warteschlange.")
+                status.workers.forEach { node ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(node.worker, fontWeight = FontWeight.SemiBold)
+                    Text("${node.cpuCount} CPUs · ${node.memoryMb} MB RAM", fontSize = 13.sp)
+                    Text("Letzte Meldung ${formatRelativeDe(node.lastSeen)}", color = vc.mutedText, fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onDiagnostics,
+                    enabled = !ui.submittingDiagnostics,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                ) {
+                    Text(if (ui.submittingDiagnostics) "Sende …" else "Diagnose einreihen")
+                }
+                status.jobs.take(5).forEach { job ->
+                    HorizontalDivider(color = vc.border)
+                    val label = when (job.status) {
+                        "queued" -> "Wartet"
+                        "running" -> "Läuft"
+                        "completed" -> "Abgeschlossen"
+                        else -> job.status
+                    }
+                    Text("#${job.id} · $label ${job.worker.orEmpty()}", fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(vertical = 6.dp))
+                    if (!job.output.isNullOrBlank()) {
+                        Text(job.output, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    }
                 }
             }
         }

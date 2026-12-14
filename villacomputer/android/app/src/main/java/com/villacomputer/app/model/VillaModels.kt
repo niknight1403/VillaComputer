@@ -8,7 +8,7 @@ data class UserInfo(
     val id: Int = 0,
     val username: String = "",
     @SerialName("display_name") val displayName: String = "",
-    val email: String = "",
+    val email: String? = null,
     val role: String = "viewer",
 )
 
@@ -309,4 +309,29 @@ data class LocalDbStats(
     val pendingSyncCount: Int,
     val cachedNodeCount: Int,
     val cachedJobCount: Int,
+)
+
+@Serializable
+data class WorkerHeartbeat(
+    val worker: String,
+    @SerialName("last_seen") val lastSeen: Long,
+    @SerialName("cpu_count") val cpuCount: Int,
+    @SerialName("memory_mb") val memoryMb: Long,
+)
+
+@Serializable
+data class WorkerJob(
+    val id: Long,
+    val kind: String,
+    val status: String,
+    val worker: String? = null,
+    val output: String? = null,
+)
+
+@Serializable
+data class WorkerStatus(
+    val ok: Boolean,
+    @SerialName("server_time") val serverTime: Long,
+    val workers: List<WorkerHeartbeat>,
+    val jobs: List<WorkerJob>,
 )

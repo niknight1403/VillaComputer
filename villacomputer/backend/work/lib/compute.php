@@ -1,0 +1,155 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/auth.php';
+
+function vc_compute_schema(PDO $pdo): void {
+    $pdo->exec("CREATE TABLE IF NOT EXISTS vc_workers (
+        worker TEXT PRIMARY KEY,
+        last_seen INTEGER NOT NULL,
+        cpu_count INTEGER NOT NULL,
+        memory_mb INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS vc_jobs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind = 'diagnostics'),
+        status TEXT NOT NULL DEFAULT 'queued' CHECK(status IN ('queued','running','completed')),
+        worker TEXT REFERENCES vc_workers(worker),
+        lease_hash TEXT,
+        lease_until INTEGER,
+        output TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS vc_jobs_owner ON vc_jobs(owner_id, id);
+    CREATE INDEX IF NOT EXISTS vc_jobs_pending ON vc_jobs(id) WHERE status <> 'completed';
+    CREATE UNIQUE INDEX IF NOT EXISTS vc_jobs_active ON vc_jobs(worker) WHERE status = 'running';");
+}
+
+function vc_worker_key(): string {
+    $key = (string)getenv('VC_WORKER_KEY');
+    return preg_match('/^[!-~]{32,256}$/D', $key) ? $key : '';
+}
+
+function vc_worker_auth(): void {
+    $key = vc_worker_key();
+    if ($key === '') {
+        json_out(['ok' => false, 'error' => 'Worker-Zugang ist nicht konfiguriert.'], 503);
+    }
+    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (!preg_match('/^Bearer ([!-~]{32,256})$/iD', $auth, $matches) || !hash_equals($key, $matches[1])) {
+        json_out(['ok' => false, 'error' => 'Ungültiger Worker-Zugang.'], 401);
+    }
+}
+
+// Claim at most one job per worker. Only the successful claimant receives
+// the lease secret, so a stale process using the same name cannot finish it.
+function vc_heartbeat(PDO $pdo, string $worker, int $cpu, int $memory): ?array {
+    $pdo->exec('BEGIN IMMEDIATE');
+    try {
+        $now = time();
+        $pdo->prepare('INSERT INTO vc_workers(worker, last_seen, cpu_count, memory_mb)
+            VALUES (?, ?, ?, ?) ON CONFLICT(worker) DO UPDATE SET last_seen=excluded.last_seen,
+            cpu_count=excluded.cpu_count, memory_mb=excluded.memory_mb')
+            ->execute([$worker, $now, $cpu, $memory]);
+        $pdo->prepare("UPDATE vc_jobs SET status='queued', worker=NULL, lease_hash=NULL, lease_until=NULL
+            WHERE status='running' AND lease_until <= ?")->execute([$now]);
+        $query = $pdo->prepare("SELECT id, kind FROM vc_jobs WHERE status='queued'
+            AND NOT EXISTS (SELECT 1 FROM vc_jobs WHERE status='running' AND worker=?)
+            ORDER BY id LIMIT 1");
+        $query->execute([$worker]);
+        $job = $query->fetch(PDO::FETCH_ASSOC);
+        $query->closeCursor();
+        if ($job) {
+            $job['lease'] = bin2hex(random_bytes(16));
+            $pdo->prepare("UPDATE vc_jobs SET status='running', worker=?, lease_hash=?, lease_until=? WHERE id=?")
+                ->execute([$worker, hash('sha256', $job['lease']), $now + 60, $job['id']]);
+        }
+        $pdo->exec('COMMIT');
+        return $job ?: null;
+    } catch (Throwable $e) {
+        $pdo->exec('ROLLBACK');
+        throw $e;
+    }
+}
+
+function vc_compute(PDO $pdo, string $path, string $method): void {
+    $prefix = '/api/v1/compute/';
+    if (!str_starts_with($path, $prefix)) return;
+    $route = substr($path, strlen($prefix));
+    if (!in_array($route, ['heartbeat', 'result', 'jobs', 'status'], true)) {
+        json_out(['ok' => false, 'error' => 'Unbekannte Compute-Route.'], 404);
+    }
+    if ($method !== ($route === 'status' ? 'GET' : 'POST')) {
+        json_out(['ok' => false, 'error' => 'Methode nicht erlaubt.'], 405);
+    }
+    if ($route === 'heartbeat' || $route === 'result') {
+        vc_worker_auth();
+        $input = json_in();
+        $worker = $input['worker'] ?? null;
+        if (!is_string($worker) || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D', $worker)) {
+            json_out(['ok' => false, 'error' => 'Ungültige Worker-ID.'], 422);
+        }
+        vc_compute_schema($pdo);
+        if ($route === 'heartbeat') {
+            $cpu = $input['cpu_count'] ?? null;
+            $memory = $input['memory_mb'] ?? null;
+            if (!is_int($cpu) || $cpu < 1 || $cpu > 65536 ||
+                !is_int($memory) || $memory < 0 || $memory > 2147483647) {
+                json_out(['ok' => false, 'error' => 'Ungültige Hardwaredaten.'], 422);
+            }
+            json_out(['ok' => true, 'job' => vc_heartbeat($pdo, $worker, $cpu, $memory)]);
+        }
+
+        $id = $input['id'] ?? null;
+        $output = $input['output'] ?? null;
+        $lease = $input['lease'] ?? null;
+        if (!is_int($id) || $id < 1 || !is_string($output) || trim($output) === '' || strlen($output) > 8192 ||
+            !is_string($lease) || !preg_match('/^[a-f0-9]{32}$/D', $lease)) {
+            json_out(['ok' => false, 'error' => 'Ungültiges Auftragsergebnis.'], 422);
+        }
+        // Identical retries after a lost response succeed without permitting edits.
+        $update = $pdo->prepare("UPDATE vc_jobs SET status='completed', output=?, lease_until=NULL
+            WHERE id=? AND worker=? AND lease_hash=? AND (
+                (status='running' AND lease_until > CAST(strftime('%s','now') AS INTEGER))
+                OR (status='completed' AND output=?))");
+        $update->execute([$output, $id, $worker, hash('sha256', $lease), $output]);
+        if ($update->rowCount() !== 1) {
+            json_out(['ok' => false, 'error' => 'Auftragszuweisung ungültig oder abgelaufen.'], 409);
+        }
+        json_out(['ok' => true]);
+    }
+
+    $user = auth_require_user();
+    if ($user['role'] !== 'admin') {
+        json_out(['ok' => false, 'error' => 'Administratorzugriff erforderlich.'], 403);
+    }
+    vc_compute_schema($pdo);
+    if ($route === 'jobs') {
+        if ((json_in()['kind'] ?? null) !== 'diagnostics') {
+            json_out(['ok' => false, 'error' => 'Nur diagnostics ist verfügbar.'], 422);
+        }
+        if (vc_worker_key() === '') {
+            json_out(['ok' => false, 'error' => 'Worker-Zugang ist nicht konfiguriert.'], 503);
+        }
+        $pdo->prepare("INSERT INTO vc_jobs (owner_id, kind) VALUES (?, 'diagnostics')")->execute([$user['id']]);
+        json_out(['ok' => true, 'id' => (int)$pdo->lastInsertId(), 'status' => 'queued'], 201);
+    }
+
+    $now = time();
+    $workers = $pdo->query('SELECT worker, last_seen, cpu_count, memory_mb FROM vc_workers
+        ORDER BY last_seen DESC, worker LIMIT 100')->fetchAll(PDO::FETCH_ASSOC);
+    $jobs = $pdo->prepare("SELECT id, kind, output,
+        CASE WHEN status='running' AND lease_until <= ? THEN 'queued' ELSE status END AS status,
+        CASE WHEN lease_until <= ? THEN '' ELSE COALESCE(worker, '') END AS worker
+        FROM vc_jobs WHERE owner_id=? ORDER BY id DESC LIMIT 100");
+    $jobs->execute([$now, $now, $user['id']]);
+    json_out(['ok' => true, 'server_time' => $now, 'workers' => $workers, 'jobs' => $jobs->fetchAll(PDO::FETCH_ASSOC)]);
+}
+
+function vc_compute_online(PDO $pdo): int {
+    if (vc_worker_key() === '') return 0;
+    vc_compute_schema($pdo);
+    $query = $pdo->prepare('SELECT COUNT(*) FROM vc_workers WHERE last_seen > ?');
+    $query->execute([time() - 60]);
+    return (int)$query->fetchColumn();
+}

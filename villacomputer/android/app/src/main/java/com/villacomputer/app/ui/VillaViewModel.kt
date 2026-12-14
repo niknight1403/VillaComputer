@@ -3,6 +3,7 @@ package com.villacomputer.app.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.villacomputer.app.data.ApiClient
 import com.villacomputer.app.data.RepoResult
 import com.villacomputer.app.data.VillaLocalDatabase
 import com.villacomputer.app.data.VillaRepository
@@ -37,6 +38,9 @@ data class VillaUiState(
     val state: VillaStateResponse,
     val settings: AppSettings,
     val user: UserInfo? = null,
+    val workerStatus: WorkerStatus? = null,
+    val workerError: String? = null,
+    val submittingDiagnostics: Boolean = false,
     val isOnline: Boolean = false,
     val isRefreshing: Boolean = false,
     val lastSyncTimeSec: Long = 0L,
@@ -74,6 +78,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<VillaUiState> = _uiState.asStateFlow()
 
     private var pollingJob: Job? = null
+    private var workerRefresh: Job? = null
 
     init {
         refreshNow()
@@ -144,7 +149,13 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshNow(silent: Boolean = false) {
         viewModelScope.launch {
             if (!silent) _uiState.update { it.copy(isRefreshing = true) }
-            when (val res = repo.ensureSessionAndRefresh(_uiState.value.settings)) {
+            val token = repo.loadToken()
+            val res = repo.ensureSessionAndRefresh(_uiState.value.settings)
+            if (res is RepoResult.Live && token != repo.loadToken()) {
+                _uiState.update { it.copy(isRefreshing = false) }
+                return@launch
+            }
+            when (res) {
                 is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
                 is RepoResult.Error -> {
                     _uiState.update {
@@ -223,6 +234,46 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
                 gpuHistory = gpuNext,
                 latencyHistory = latNext,
             )
+        }
+        if (isOnline && newState.user?.role == "admin") refreshWorkers()
+    }
+
+    private fun refreshWorkers() {
+        if (workerRefresh?.isActive == true) return
+        val token = repo.loadToken() ?: return
+        val base = _uiState.value.settings.baseUrl
+        workerRefresh = viewModelScope.launch {
+            val result = runCatching { ApiClient.workerStatus(base, token) }
+            if (!isActive || token != repo.loadToken()) return@launch
+            _uiState.update {
+                it.copy(
+                    workerStatus = result.getOrNull(),
+                    workerError = result.exceptionOrNull()?.let { error ->
+                        if (error is java.io.IOException) error.message else "Ungültige Worker-Antwort."
+                    },
+                )
+            }
+        }
+    }
+
+    fun queueDiagnostics() {
+        val ui = _uiState.value
+        if (ui.user?.role != "admin" || !ui.isOnline || ui.submittingDiagnostics) return
+        val token = repo.loadToken() ?: return
+        _uiState.update { it.copy(submittingDiagnostics = true) }
+        viewModelScope.launch {
+            val result = runCatching { ApiClient.queueDiagnostics(ui.settings.baseUrl, token) }
+            if (!isActive || token != repo.loadToken()) return@launch
+            _uiState.update {
+                it.copy(
+                    submittingDiagnostics = false,
+                    bannerMessage = if (result.isSuccess) "Diagnose eingereiht. Ein Worker übernimmt die Aufgabe."
+                        else (result.exceptionOrNull() as? java.io.IOException)?.message
+                            ?: "Diagnose nicht bestätigt. Bitte zuerst die Auftragsliste prüfen.",
+                )
+            }
+            workerRefresh?.cancel()
+            refreshWorkers()
         }
     }
 
@@ -347,6 +398,10 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val next = transform(_uiState.value.settings)
+        if (next.baseUrl != _uiState.value.settings.baseUrl && repo.loadToken() != null) {
+            _uiState.update { it.copy(bannerMessage = "Vor einem Serverwechsel bitte abmelden.") }
+            return
+        }
         repo.saveSettings(next)
         val intervalChanged = next.refreshIntervalSeconds != _uiState.value.settings.refreshIntervalSeconds
         _uiState.update { it.copy(settings = next) }
@@ -367,7 +422,11 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             when (val res = repo.login(_uiState.value.settings, username, password)) {
                 is RepoResult.Live -> {
-                    _uiState.update { it.copy(user = res.data, bannerMessage = res.message) }
+                    workerRefresh?.cancel()
+                    _uiState.update {
+                        it.copy(user = res.data, bannerMessage = res.message, workerStatus = null,
+                            workerError = null, submittingDiagnostics = false, isOnline = false)
+                    }
                     refreshNow()
                 }
                 is RepoResult.Error -> _uiState.update { it.copy(user = repo.loadUser(), bannerMessage = res.message) }
@@ -379,9 +438,11 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() {
         viewModelScope.launch {
             repo.logout(_uiState.value.settings)
+            workerRefresh?.cancel()
             _uiState.update {
                 it.copy(
                     user = null,
+                    workerStatus = null, workerError = null, submittingDiagnostics = false,
                     isOnline = false,
                     bannerMessage = "Abgemeldet – Token lokal und auf dem Server widerrufen.",
                 )
