@@ -56,7 +56,7 @@
     {
       "id": "worker-unit-tests",
       "status": "VERIFIED",
-      "evidence": "python3 -m unittest discover -s worker: 9 tests, OK"
+      "evidence": "python3 -m unittest discover -s worker: 18 tests, OK (9 original + 9 for the generic engine)"
     },
     {
       "id": "real-worker-enrollment-and-heartbeat",
@@ -66,7 +66,7 @@
     {
       "id": "real-job-scheduler-and-process-control",
       "status": "PARTIAL",
-      "evidence": "SQLite diagnostics queue with expiring leases, single active job per worker, intake pause/resume, idempotent result submission. Only the diagnostics job kind exists; no arbitrary process control."
+      "evidence": "Generic job engine on SQLite: typed jobs with a JSON payload, atomic capability-filtered claim (BEGIN IMMEDIATE, oldest first), expiring leases with heartbeat, monotonic checkpoints, transient/fatal error classification, dead-letter queue with requeue, idempotent result delivery. Proven by 58 route tests and 73 store tests. Executes file_analysis only; no arbitrary process control."
     },
     {
       "id": "live-hardware-telemetry",
@@ -76,7 +76,7 @@
     {
       "id": "job-public-view-honesty",
       "status": "VERIFIED",
-      "evidence": "vc_job_public no longer invents job_type/priority; reports generic/FIFO because the jobs table has no such columns. Asserted in tests/compute.py."
+      "evidence": "vc_job_public no longer invents job_type/priority; reports generic/FIFO because the jobs table has no such columns, and now carries the real kind and dead_lettered flag. Asserted in tests/compute.py and tests/job_routes_test.php."
     },
     {
       "id": "authentication-login",
@@ -135,13 +135,33 @@
     },
     {
       "id": "dot-development-center",
-      "status": "NOT_IMPLEMENTED",
-      "evidence": "No agent chat, workspace, terminal, file explorer or project memory exists in the app or backend"
+      "status": "PARTIAL",
+      "evidence": "Backend half exists: a job engine that accepts typed jobs with payloads, dispatches them to a worker that declares the kind, and records checkpoints, results and dead letters. No DOT chat, workspace, terminal, file explorer or project memory exists in the app."
     },
     {
       "id": "production-release",
       "status": "BLOCKED",
       "evidence": "Unsigned debug APK only; no signing key, no live deployment acceptance, no verified edge configuration, no provider credentials. Version stays 1.0/versionCode 1 because a 2.0.0 bump is not supported by the evidence."
+    },
+    {
+      "id": "job-dead-letter-queue",
+      "status": "VERIFIED",
+      "evidence": "A failed job that used up its attempts, or failed fatally, gets dead_lettered_at and is listed by GET /api/v1/jobs/dead-letter (admin only). POST /api/v1/jobs/{id}/requeue restores the attempt budget, keeps the checkpoints and writes a requeue event. Route and store tests cover both the happy path and the 409 on a non-dead-lettered job."
+    },
+    {
+      "id": "job-checkpoints-and-resume",
+      "status": "VERIFIED",
+      "evidence": "job_checkpoints table with strictly increasing sequence per job, lease-holder only, 16 KiB cap. A claim returns checkpoint_seq and resume_from, and worker/worker.py resumes a file_analysis scan from the recorded index instead of recounting (test_checkpoints_allow_a_real_resume)."
+    },
+    {
+      "id": "database-migration-backup",
+      "status": "VERIFIED",
+      "evidence": "JobStore::migrate() copies a file-backed database with VACUUM INTO before adding columns and verifies the copy (integrity_check, table presence, row counts). A failed verification throws and the migration does not run. Proven on a legacy-schema database in tests/job_state_test.php."
+    },
+    {
+      "id": "worker-file-analysis",
+      "status": "VERIFIED",
+      "evidence": "worker/worker.py executes the file_analysis kind for real: confined to VC_WORKSPACE, path traversal and symlink escapes refused, depth and entry caps, real file/dir/byte counts. 6 new worker tests cover counting, escape refusal, symlink refusal and resume."
     }
   ]
 }

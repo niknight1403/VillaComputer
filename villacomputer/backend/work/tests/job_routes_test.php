@@ -103,12 +103,20 @@ check($s === 409, "restart failed job with no attempts left -> 409 (got $s)", $f
 [$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/no-such-job/cancel', $token, '');
 check($s === 404, "unknown job -> 404 (got $s)", $failures, $passes);
 
-// --- worker side is closed ------------------------------------------------
+// --- worker side is authenticated, never open -----------------------------
+require_once $workDir . '/lib/compute.php';
+vc_compute_schema($pdo);
 [$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-running/events', null, '{"type":"finished","ok":true}');
-check($s === 503, "worker events without auth -> 503 (got $s)", $failures, $passes);
+check($s === 422, "worker event without a worker id -> 422 (got $s)", $failures, $passes);
 
-[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-running/events', $token, '{"type":"finished","ok":true}');
-check($s === 503 && str_contains($b, 'NOT_CONFIGURED'), "worker events with a user token -> 503 NOT_CONFIGURED (got $s)", $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-running/events', $token, '{"worker":"rogue","event_id":"x1","type":"finished","ok":true}');
+check($s === 401, "worker event with a session token -> 401 (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $token, '{"worker":"rogue","kinds":["file_analysis"]}');
+check($s === 401, "worker claim with a session token -> 401 (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-running/checkpoints', $token, '{"worker":"rogue","seq":1,"data":{}}');
+check($s === 401, "checkpoint with a session token -> 401 (got $s)", $failures, $passes);
 
 $state = $store->get('job-running')['state'];
 check($state === JOB_CANCEL_REQUESTED, "rejected worker events leave the state unchanged (state=$state)", $failures, $passes);
@@ -149,6 +157,98 @@ check($ids === ['job-op'], 'operator sees only their own job (got ' . implode(',
 [$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/state', $token, '');
 $st = json_decode($b, true);
 check(count($st['jobs'] ?? []) === 5, 'admin still sees all jobs (got ' . count($st['jobs'] ?? []) . ')', $failures, $passes);
+
+
+// --- worker protocol: claim, checkpoint, events, dead letter, requeue ------
+$workerKey = bin2hex(random_bytes(32));
+$pdo->prepare('INSERT INTO vc_workers (worker, last_seen, cpu_count, memory_mb) VALUES (?, ?, ?, ?)')
+    ->execute(['w-route', time(), 4, 4096]);
+$pdo->prepare("INSERT INTO vc_access (worker, access, key_hash) VALUES (?, 'individual', ?)")
+    ->execute(['w-route', hash('sha256', $workerKey)]);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs', $token,
+    '{"id":"job-kind","kind":"file_analysis","payload":{"root":"/tmp"},"max_attempts":2}');
+check($s === 201, "admin creates a typed job -> 201 (got $s)", $failures, $passes);
+check($store->get('job-kind')['kind'] === 'file_analysis', 'the job kind is stored', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs', $token, '{"id":"job-bad-kind","kind":"Bad Kind"}');
+check($s === 422, "an invalid job kind -> 422 (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey, '{"worker":"w-route","kinds":["unrelated"]}');
+$c = json_decode($b, true);
+check($s === 200 && array_key_exists('job', $c) && $c['job'] === null, "a worker gets nothing for a kind it does not offer (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey, '{"worker":"w-route","kinds":["file_analysis"],"lease_seconds":120}');
+$c = json_decode($b, true);
+$claimed = $c['job'] ?? null;
+check($s === 200 && is_array($claimed) && ($claimed['id'] ?? '') === 'job-kind', "the worker claims the queued typed job (got $s)", $failures, $passes);
+check(is_array($claimed) && ($claimed['payload']['root'] ?? '') === '/tmp', 'the claim carries the real payload', $failures, $passes);
+check($store->get('job-kind')['state'] === JOB_LEASED && (int)$store->get('job-kind')['attempts'] === 1, 'a claim leases the job and counts attempt 1', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey, '{"worker":"w-route","kinds":["file_analysis"]}');
+$c = json_decode($b, true);
+check(array_key_exists('job', $c) && $c['job'] === null, 'a second claim gets nothing while the lease is held', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/checkpoints', $workerKey, '{"worker":"w-route","seq":1,"data":{"files":42}}');
+check($s === 200, "the worker stores checkpoint 1 (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/checkpoints', $workerKey, '{"worker":"w-route","seq":1,"data":{"files":43}}');
+check($s === 409, "a repeated checkpoint sequence is refused (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-start","type":"started"}');
+check($s === 200 && $store->get('job-kind')['state'] === JOB_RUNNING, "worker event started -> RUNNING (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-t1","type":"finished","ok":false,"error_class":"transient","error_message":"disk busy"}');
+check($s === 200 && $store->get('job-kind')['state'] === JOB_QUEUED, "a transient failure goes back to the queue (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey, '{"worker":"w-route","kinds":["file_analysis"]}');
+$c = json_decode($b, true);
+check(($c['job']['attempts'] ?? 0) === 2, "the retry is attempt 2 (got " . ($c['job']['attempts'] ?? 'none') . ")", $failures, $passes);
+check(($c['job']['resume_from']['files'] ?? 0) === 42, 'the claim offers the last checkpoint to resume from', $failures, $passes);
+
+call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-t2","type":"started"}');
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-t3","type":"finished","ok":false,"error_class":"fatal","error_message":"root missing"}');
+$failed = $store->get('job-kind');
+check($s === 200 && $failed['state'] === JOB_FAILED, "a fatal failure fails the job at once (got $s)", $failures, $passes);
+check($failed['dead_lettered_at'] !== null, 'a failed job is dead-lettered', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/jobs/dead-letter', $token, '');
+$dl = json_decode($b, true);
+$dlIds = array_column($dl['jobs'] ?? [], 'id');
+check(in_array('job-kind', $dlIds, true), 'the dead-letter list contains the job (got ' . implode(',', $dlIds) . ')', $failures, $passes);
+check(in_array('job-failed', $dlIds, true), 'a job that used up its attempts is dead-lettered too', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/jobs/dead-letter', $operatorToken, '');
+check($s === 403, "the dead-letter list is admin only (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/requeue', $token, '');
+$r = json_decode($b, true);
+check($s === 200 && ($r['job']['state'] ?? '') === 'QUEUED', "requeue a dead-lettered job -> QUEUED (got $s)", $failures, $passes);
+check((int)$store->get('job-kind')['attempts'] === 0 && $store->get('job-kind')['dead_lettered_at'] === null, 'a requeue restores the attempt budget', $failures, $passes);
+check(count($store->checkpoints('job-kind')) === 1, 'a requeue keeps the checkpoints', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/requeue', $token, '');
+check($s === 409, "requeue on a queued job -> 409 (got $s)", $failures, $passes);
+
+call_api($apiFile, $tmpDir, 'POST', '/api/v1/worker/claim', $workerKey, '{"worker":"w-route","kinds":["file_analysis"]}');
+call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-s1","type":"started"}');
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-s2","type":"finished","ok":true,"result":{"files":7}}');
+check($s === 200 && $store->get('job-kind')['state'] === JOB_SUCCEEDED, "the worker reports success -> SUCCEEDED (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs/job-kind/events', $workerKey, '{"worker":"w-route","event_id":"ev-s3","type":"finished","ok":true,"result":{"files":7}}');
+check($s === 200 && $store->get('job-kind')['state'] === JOB_SUCCEEDED, "a repeated identical result stays idempotent (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/jobs/job-kind', $token, '');
+$d = json_decode($b, true);
+check($s === 200 && ($d['job']['result']['files'] ?? 0) === 7, "the job detail returns the stored result (got $s)", $failures, $passes);
+check(count($d['job']['checkpoints'] ?? []) === 1, 'the job detail lists the checkpoint', $failures, $passes);
+check(!isset($d['job']['worker_id']) && !isset($d['job']['lease_expires_at']), 'the job detail never exposes the worker or the lease', $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/jobs/job-kind', $operatorToken, '');
+check($s === 403, "another user cannot read the job (got $s)", $failures, $passes);
+
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/jobs', $workerKey, '');
+check($s === 401, "a worker key is not a session token (got $s)", $failures, $passes);
 
 echo "\n$passes passed, $failures failed\n";
 

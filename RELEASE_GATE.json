@@ -12,12 +12,12 @@
     {
       "id": "backend-runtime-tests",
       "status": "VERIFIED",
-      "reason": "run_all.sh ALL GREEN (82 assertions) and tests/compute.py exit 0 in both shared-key and per-device-key modes, on PHP 8.4.28 with pdo_sqlite."
+      "reason": "run_all.sh ALL GREEN on PHP 8.4.28: auth_test 12, job_routes_test 58, job_state_test 73 assertions, plus tests/compute.py exit 0 in both shared-key and per-device-key modes."
     },
     {
       "id": "worker-tests",
       "status": "VERIFIED",
-      "reason": "python3 -m unittest discover -s worker: 9 tests, OK."
+      "reason": "python3 -m unittest discover -s worker: 18 tests, OK."
     },
     {
       "id": "backend-source-parity",
@@ -52,7 +52,7 @@
     {
       "id": "security-audit",
       "status": "PARTIAL",
-      "reason": "Local source review is current and corrected. Still unproven: legacy raw-token cleanup in the live database, shared worker key removal, refresh-token rotation, device revocation, and effective production file protections."
+      "reason": "Local source review is current. New: worker job paths are confined to VC_WORKSPACE and refuse traversal and symlink escapes; worker and user trust domains are separate and each is tested. Still unproven: legacy raw-token cleanup, shared worker key removal, refresh-token rotation, device revocation, effective production file protections."
     },
     {
       "id": "database-backup-restore",

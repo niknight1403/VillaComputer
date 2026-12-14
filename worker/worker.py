@@ -1,11 +1,13 @@
 """VillaComputer diagnostics worker. Python 3.10+, standard library only."""
 import argparse
+import errno
 import getpass
 import http.client
 import ipaddress
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
@@ -106,6 +108,127 @@ def telemetry():
     return measurements
 
 
+# Kinds this worker can execute. Everything else is refused, never faked.
+SUPPORTED_KINDS = ("file_analysis",)
+
+# A filesystem scan is bounded, so a huge tree cannot run forever.
+MAX_DEPTH = 32
+MAX_ENTRIES = 200000
+
+# Only these OS errors are worth another attempt; the rest are permanent.
+TRANSIENT_ERRNOS = (errno.EAGAIN, errno.EBUSY, errno.ETIMEDOUT, errno.EINTR)
+
+
+def authorized_root(base=None):
+    """The single directory this worker may read. Nothing outside it is reachable."""
+    candidate = base or os.environ.get("VC_WORKSPACE") or os.getcwd()
+    return os.path.realpath(candidate)
+
+
+def _inside(base, path):
+    try:
+        return os.path.commonpath([base, path]) == base
+    except ValueError:
+        return False
+
+
+def resolve_target(root, base=None):
+    """Resolve a job-supplied path and refuse anything outside the workspace."""
+    base = authorized_root(base)
+    if not isinstance(root, str) or root == "":
+        root = "."
+    if os.path.isabs(root):
+        target = os.path.realpath(root)
+    else:
+        target = os.path.realpath(os.path.join(base, root))
+    if not _inside(base, target):
+        raise PermissionError("path outside the authorized workspace")
+    if not os.path.isdir(target):
+        raise FileNotFoundError("no such directory inside the authorized workspace")
+    return target, base
+
+
+def _walk(path, totals, depth=0):
+    if depth > MAX_DEPTH:
+        totals["truncated"] = True
+        return
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if totals["files"] + totals["dirs"] >= MAX_ENTRIES:
+                    totals["truncated"] = True
+                    return
+                try:
+                    if entry.is_symlink():
+                        continue  # never follow a link out of the tree
+                    if entry.is_dir(follow_symlinks=False):
+                        totals["dirs"] += 1
+                        _walk(entry.path, totals, depth + 1)
+                    elif entry.is_file(follow_symlinks=False):
+                        totals["files"] += 1
+                        totals["bytes"] += entry.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+
+def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=None):
+    """Measure a directory inside the authorized workspace.
+
+    Resumption unit is one top-level entry: entries are sorted, the checkpoint
+    records how many are finished plus the running totals, so a restarted job
+    continues instead of recounting. A crash inside one entry re-walks that
+    entry only. Nothing is written and nothing outside the base is touched.
+    """
+    target, base = resolve_target(root, base)
+    entries = []
+    with os.scandir(target) as scan:
+        for entry in scan:
+            try:
+                if entry.is_symlink():
+                    continue  # never follow a link out of the tree
+                if entry.is_dir(follow_symlinks=False):
+                    entries.append({"name": entry.name, "path": entry.path, "kind": "dir", "size": 0})
+                elif entry.is_file(follow_symlinks=False):
+                    entries.append({"name": entry.name, "path": entry.path, "kind": "file",
+                                    "size": entry.stat(follow_symlinks=False).st_size})
+            except OSError:
+                continue
+    # A deterministic order is what makes an index-based resume correct.
+    entries.sort(key=lambda item: item["name"])
+    state = resume_from if isinstance(resume_from, dict) else {}
+    start = state.get("next_index", 0)
+    if type(start) is not int or start < 0 or start > len(entries):
+        start = 0
+    totals = {"files": 0, "dirs": 0, "bytes": 0, "truncated": False}
+    saved = state.get("totals")
+    if isinstance(saved, dict):
+        for key in totals:
+            if type(saved.get(key)) is type(totals[key]):
+                totals[key] = saved[key]
+    seq = start_seq
+    for index in range(start, len(entries)):
+        item = entries[index]
+        if item["kind"] == "dir":
+            totals["dirs"] += 1
+            _walk(item["path"], totals)
+        elif item["kind"] == "file":
+            totals["files"] += 1
+            totals["bytes"] += item["size"]
+        if on_checkpoint is not None:
+            seq += 1
+            on_checkpoint(seq, {"next_index": index + 1, "totals": dict(totals)})
+    return {
+        "root": os.path.relpath(target, base) if target != base else ".",
+        "files": totals["files"],
+        "dirs": totals["dirs"],
+        "bytes": totals["bytes"],
+        "truncated": totals["truncated"],
+        "entries": len(entries),
+    }
+
+
 class Worker:
     def __init__(self, base_url, worker, key):
         self.origin = parse_origin(base_url)
@@ -179,12 +302,99 @@ class Worker:
         return f"completed diagnostics {job['id']}"
 
 
+    # ---- generic job engine ------------------------------------------------
+    def _post(self, path, payload):
+        """One direct request to an explicit API path. No redirects, no proxies."""
+        cls = (http.client.HTTPSConnection if self.origin.scheme == "https"
+               else http.client.HTTPConnection)
+        conn = cls(self.origin.hostname, self.origin.port, timeout=30)
+        try:
+            conn.request("POST", path, json.dumps(payload).encode(),
+                         {"Authorization": "Bearer " + self.key,
+                          "Content-Type": "application/json"})
+            response = conn.getresponse()
+            data = response.read(65537)
+            if len(data) > 65536:
+                raise ProtocolError("Response too large")
+            if not 200 <= response.status < 300:
+                raise ProtocolError(f"{path} HTTP {response.status}")
+            reply = json.loads(data)
+            if not isinstance(reply, dict) or reply.get("ok") is not True:
+                raise ProtocolError(f"{path} rejected")
+            return reply
+        finally:
+            conn.close()
+
+    def claim(self, kinds, lease_seconds=60):
+        """Take the oldest queued job of a kind this worker actually supports."""
+        wanted = [kind for kind in kinds if kind in SUPPORTED_KINDS]
+        if not wanted:
+            return None
+        reply = self._post("/api/v1/worker/claim",
+                           {"worker": self.worker, "kinds": wanted,
+                            "lease_seconds": lease_seconds})
+        job = reply.get("job")
+        if job is None:
+            return None
+        if (not isinstance(job, dict) or job.get("kind") not in SUPPORTED_KINDS
+                or not isinstance(job.get("id"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", job["id"])):
+            raise ProtocolError("Invalid or unsupported job")
+        return job
+
+    def event(self, job_id, event_id, event_type, **fields):
+        return self._post(f"/api/v1/jobs/{job_id}/events",
+                          {"worker": self.worker, "event_id": event_id,
+                           "type": event_type, **fields})
+
+    def checkpoint(self, job_id, seq, data):
+        return self._post(f"/api/v1/jobs/{job_id}/checkpoints",
+                          {"worker": self.worker, "seq": seq, "data": data})
+
+    def run(self, job):
+        """Execute one claimed job. Raises on anything it cannot really do."""
+        kind = job.get("kind")
+        if kind != "file_analysis":
+            raise ValueError("unsupported job kind")
+        payload = job.get("payload")
+        root = payload.get("root", ".") if isinstance(payload, dict) else "."
+        if not isinstance(root, str):
+            raise ValueError("payload.root must be a string")
+        return analyze_files(
+            root,
+            resume_from=job.get("resume_from"),
+            start_seq=int(job.get("checkpoint_seq") or 0),
+            on_checkpoint=lambda seq, data: self.checkpoint(job["id"], seq, data),
+        )
+
+    def work_once(self, kinds=SUPPORTED_KINDS):
+        """Claim, run and report exactly one generic job. Returns a status word."""
+        job = self.claim(kinds)
+        if job is None:
+            return "idle"
+        job_id = job["id"]
+        self.event(job_id, "start-" + secrets.token_hex(8), "started")
+        try:
+            result = self.run(job)
+        except Exception as error:  # noqa: BLE001 - classified, never hidden
+            transient = isinstance(error, OSError) and error.errno in TRANSIENT_ERRNOS
+            message = f"{type(error).__name__}: {error}"[:480]
+            self.event(job_id, "fail-" + secrets.token_hex(8), "finished", ok=False,
+                       error_class="transient" if transient else "fatal",
+                       error_message=message)
+            return f"failed {job_id}"
+        self.event(job_id, "done-" + secrets.token_hex(8), "finished", ok=True, result=result)
+        return f"completed {job_id}"
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="poll once and exit")
     mode.add_argument("--enroll", action="store_true",
                       help="exchange VC_ENROLL_CODE for a new private VC_KEY_FILE")
+    parser.add_argument("--kinds", default=os.environ.get("VC_KINDS", ""),
+                        help="comma separated job kinds this worker also executes "
+                             "(default: VC_KINDS, otherwise none)")
     args = parser.parse_args()
     try:
         origin, name = os.environ["VC_BASE_URL"], os.environ["VC_WORKER_ID"]
@@ -197,6 +407,10 @@ def main():
             return 0
         key = read_key(path) if path is not None else os.environ["VC_WORKER_KEY"]
         worker = Worker(origin, name, key)
+        kinds = [kind.strip() for kind in args.kinds.split(",") if kind.strip()]
+        unknown = [kind for kind in kinds if kind not in SUPPORTED_KINDS]
+        if unknown:
+            parser.error("This worker cannot execute: " + ", ".join(unknown))
     except (ProtocolError, OSError, http.client.HTTPException, EOFError,
             RecursionError, getpass.GetPassWarning) as error:
         message = str(error) if isinstance(error, ProtocolError) else type(error).__name__
@@ -208,6 +422,8 @@ def main():
     while True:
         try:
             status = worker.poll()
+            if kinds and status == "idle":
+                status = worker.work_once(kinds)
             if args.once or status != "idle":
                 print(status, flush=True)
             if args.once:

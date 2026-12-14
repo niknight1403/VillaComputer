@@ -13,9 +13,9 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from secrets import token_hex
 
 if __package__:
-    from .worker import Worker, linux_metrics
+    from .worker import ProtocolError, Worker, analyze_files, linux_metrics
 else:
-    from worker import Worker, linux_metrics
+    from worker import ProtocolError, Worker, analyze_files, linux_metrics
 
 KEY = token_hex(24)
 CODE = token_hex(32)
@@ -66,10 +66,11 @@ class TestWorker(unittest.TestCase):
         self.addCleanup(thread.join)
         self.addCleanup(server.shutdown)
 
-    def invoke(self, replies, expected=0, mode="--once", key_file=None):
+    def invoke(self, replies, expected=0, mode="--once", key_file=None, extra_env=None):
         self.server.replies = list(replies)
         env = {k: v for k, v in os.environ.items() if not k.startswith("VC_")}
         env.update(VC_BASE_URL=self.url, VC_WORKER_ID="node-1")
+        env.update(extra_env or {})
         if key_file:
             env["VC_KEY_FILE"] = str(key_file)
         else:
@@ -162,3 +163,143 @@ class TestWorker(unittest.TestCase):
         for worker, key in [("bad/id", KEY), ("good", "short"), ("good", KEY + "\n")]:
             with self.assertRaises(ValueError):
                 Worker(self.url, worker, key)
+
+
+def generic_job(**overrides):
+    job = {"id": "job-1", "kind": "file_analysis", "state": "LEASED", "attempts": 1,
+           "max_attempts": 3, "lease_expires_at": 0, "payload": {"root": "."},
+           "checkpoint_seq": 0, "resume_from": None}
+    job.update(overrides)
+    return job
+
+
+class TestFileAnalysis(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        (self.base / "a").mkdir()
+        (self.base / "a" / "x.txt").write_bytes(b"12345")
+        (self.base / "b").mkdir()
+        (self.base / "b" / "y.txt").write_bytes(b"12")
+        (self.base / "top.txt").write_bytes(b"1")
+
+    def test_counts_real_files(self):
+        result = analyze_files(".", base=str(self.base))
+        self.assertEqual(result["files"], 3)
+        self.assertEqual(result["dirs"], 2)
+        self.assertEqual(result["bytes"], 8)
+        self.assertEqual(result["entries"], 3)
+        self.assertFalse(result["truncated"])
+        self.assertEqual(result["root"], ".")
+
+    def test_refuses_paths_outside_the_workspace(self):
+        for root in ["..", "/etc", "../.."]:
+            with self.subTest(root=root):
+                with self.assertRaises(PermissionError):
+                    analyze_files(root, base=str(self.base))
+        with self.assertRaises(FileNotFoundError):
+            analyze_files("nope", base=str(self.base))
+
+    def test_never_follows_a_symlink_out(self):
+        outside = self.base.parent / ("vc-outside-" + token_hex(4))
+        outside.mkdir()
+        (outside / "secret.txt").write_bytes(b"hidden")
+        link = self.base / "link"
+        link.symlink_to(outside)
+        try:
+            result = analyze_files(".", base=str(self.base))
+            self.assertEqual(result["files"], 3)  # the link itself is skipped
+            with self.assertRaises(PermissionError):
+                analyze_files("link", base=str(self.base))
+        finally:
+            link.unlink()
+            (outside / "secret.txt").unlink()
+            outside.rmdir()
+
+    def test_checkpoints_allow_a_real_resume(self):
+        seen = []
+        analyze_files(".", base=str(self.base), on_checkpoint=lambda seq, data: seen.append((seq, data)))
+        self.assertEqual([seq for seq, _ in seen], [1, 2, 3])
+        first_seq, first_state = seen[0]
+        self.assertEqual(first_state["next_index"], 1)
+        self.assertEqual(first_state["totals"]["files"], 1)
+        later = []
+        resumed = analyze_files(".", base=str(self.base), resume_from=first_state,
+                                start_seq=first_seq, on_checkpoint=lambda seq, data: later.append(seq))
+        self.assertEqual(resumed["files"], 3)   # the count is complete, not doubled
+        self.assertEqual(resumed["dirs"], 2)
+        self.assertEqual(later, [2, 3])         # only the two remaining entries were walked
+
+
+class TestGenericJobs(unittest.TestCase):
+    def setUp(self):
+        server = self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        server.requests = []
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name).resolve()
+        (self.base / "one.txt").write_bytes(b"123")
+
+    def test_claim_refuses_kinds_it_cannot_run(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.replies = []
+        self.assertIsNone(worker.claim(["software_build", "llm_inference"]))
+        self.assertEqual(self.server.requests, [])  # no request for work it cannot do
+
+    def test_claim_rejects_a_bogus_job(self):
+        worker = Worker(self.url, "node-1", KEY)
+        for job in [dict(generic_job(), kind="shell"), dict(generic_job(), id="bad/id"),
+                    dict(generic_job(), id=7)]:
+            with self.subTest(job=job):
+                self.server.replies = [(200, {"ok": True, "job": job})]
+                with self.assertRaises(ProtocolError):
+                    worker.claim(["file_analysis"])
+
+    def test_work_once_runs_and_reports_the_real_result(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.replies = [(200, {"ok": True, "job": generic_job()}),
+                               (200, {"ok": True}), (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.base)}):
+            self.assertEqual(worker.work_once(["file_analysis"]), "completed job-1")
+        paths = [request[0] for request in self.server.requests]
+        self.assertEqual(paths, ["/api/v1/worker/claim", "/api/v1/jobs/job-1/events",
+                                 "/api/v1/jobs/job-1/checkpoints", "/api/v1/jobs/job-1/events"])
+        started, finished = self.server.requests[1][2], self.server.requests[3][2]
+        self.assertEqual(started["type"], "started")
+        self.assertEqual(finished["type"], "finished")
+        self.assertIs(finished["ok"], True)
+        self.assertEqual(finished["result"]["files"], 1)
+        self.assertEqual(finished["result"]["bytes"], 3)
+        checkpoint = self.server.requests[2][2]
+        self.assertEqual(checkpoint["seq"], 1)
+        self.assertEqual(checkpoint["data"]["next_index"], 1)
+
+    def test_work_once_reports_a_fatal_error_honestly(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.replies = [(200, {"ok": True, "job": generic_job(payload={"root": "missing"})}),
+                               (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.base)}):
+            self.assertEqual(worker.work_once(["file_analysis"]), "failed job-1")
+        finished = self.server.requests[2][2]
+        self.assertIs(finished["ok"], False)
+        self.assertEqual(finished["error_class"], "fatal")
+        self.assertIn("FileNotFoundError", finished["error_message"])
+
+    def test_cli_refuses_a_kind_it_cannot_execute(self):
+        server = self.server
+        server.replies = []
+        env = {k: v for k, v in os.environ.items() if not k.startswith("VC_")}
+        env.update(VC_BASE_URL=self.url, VC_WORKER_ID="node-1", VC_WORKER_KEY=KEY,
+                   VC_KINDS="software_build")
+        result = subprocess.run([sys.executable, str(Path(__file__).with_name("worker.py")), "--once"],
+                                env=env, timeout=10, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("software_build", result.stderr)
+        self.assertEqual(server.requests, [])
