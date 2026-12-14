@@ -44,6 +44,7 @@ fun MoreHubScreen(
         ModuleMenuItem(SubModule.RUNNERS, Icons.Rounded.Memory, "${ui.state.ephemeralRunners.size} Runner", "LÄUFT"),
         ModuleMenuItem(SubModule.TUNNELS, Icons.Rounded.VpnKey, "$activeTunnels Sicher", "ONLINE"),
         ModuleMenuItem(SubModule.CHECKPOINTS, Icons.AutoMirrored.Rounded.FactCheck, "${ui.state.checkpoints.size} Ckpt", "ONLINE"),
+        ModuleMenuItem(SubModule.AUTOPILOT, Icons.Rounded.Speed, "Audit", "NEUTRAL"),
         ModuleMenuItem(SubModule.SETTINGS, Icons.Rounded.Settings, if (ui.settings.darkTheme) "Dark OLED" else "Hell", "LÄUFT"),
     )
 
