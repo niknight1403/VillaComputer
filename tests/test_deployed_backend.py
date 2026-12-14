@@ -28,6 +28,24 @@ class DeploymentContractTests(unittest.TestCase):
     def test_current_contract_even_if_worker_offline(self):
         self.assertEqual(verify(health(), (401, {"ok": False})), [])
 
+    def test_exact_revision_is_required_when_requested(self):
+        code, body = health()
+        policy = (401, {"ok": False})
+        target = "a" * 40
+        self.assertIn("keine gültige Build-Revision", verify((code, body), policy, target)[0])
+        body["build_revision"] = target
+        self.assertEqual(verify((code, body), policy, target), [])
+        self.assertIn("erwartete Build-Revision", verify((code, body), policy, "b" * 40)[0])
+
+    def test_malformed_revision_is_never_echoed_or_accepted(self):
+        code, body = health()
+        policy = (401, {"ok": False})
+        for invalid in ("short private text", "0" * 39, "A" * 40, "a" * 40 + "\n", [], 4):
+            with self.subTest(value=invalid):
+                body["build_revision"] = invalid
+                self.assertEqual(verify((code, body), policy, "a" * 40),
+                                 ["Health: keine gültige Build-Revision gemeldet."])
+
     def test_legacy_backend_and_missing_route_fail(self):
         status, body = health("1.1")
         del body["capabilities"]

@@ -2,6 +2,7 @@
 """Read-only, credential-free compatibility check for the deployed Android backend."""
 import argparse
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -10,6 +11,7 @@ import urllib.request
 HEALTH = "/api/v1/health"
 POLICY = "/api/v1/jobs/optimization-policy"
 MIN_SCHEMA = (1, 3)
+FULL_REVISION = re.compile(r"[0-9a-f]{40}")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -47,7 +49,7 @@ def read(origin, path):
         return response.status, body
 
 
-def verify_health(health):
+def verify_health(health, expected_revision=None):
     problems = []
     code, body = health
     version = body.get("schema_version")
@@ -64,7 +66,18 @@ def verify_health(health):
         problems.append(f"Health: Schema {label}; mindestens 1.3 erforderlich.")
     if not isinstance(body.get("capabilities"), dict):
         problems.append("Health: keine bestätigten Angaben zu Laufzeitfunktionen.")
+    if expected_revision is not None:
+        actual = build_revision(body)
+        if actual is None:
+            problems.append("Health: keine gültige Build-Revision gemeldet.")
+        elif actual != expected_revision:
+            problems.append(f"Health: erwartete Build-Revision {expected_revision}, erhalten: {actual}.")
     return problems
+
+
+def build_revision(health_body):
+    value = health_body.get("build_revision")
+    return value if isinstance(value, str) and FULL_REVISION.fullmatch(value) else None
 
 
 def verify_policy(policy):
@@ -75,18 +88,27 @@ def verify_policy(policy):
     return problems
 
 
-def verify(health, policy):
-    return verify_health(health) + verify_policy(policy)
+def verify(health, policy, expected_revision=None):
+    return verify_health(health, expected_revision) + verify_policy(policy)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("https_origin", help="HTTPS origin as configured in the Android app")
+    parser.add_argument("--expected-revision", help="Full lowercase SHA-1 from trusted deployment metadata")
     args = parser.parse_args()
+    if args.expected_revision is not None and not FULL_REVISION.fullmatch(args.expected_revision):
+        parser.error("--expected-revision verlangt eine vollständige Git-SHA-1 in Kleinbuchstaben.")
     problems = []
-    for path, validate in ((HEALTH, verify_health), (POLICY, verify_policy)):
+    health_body = {}
+    for path in (HEALTH, POLICY):
         try:
-            problems.extend(validate(read(args.https_origin, path)))
+            result = read(args.https_origin, path)
+            if path == HEALTH:
+                health_body = result[1]
+                problems.extend(verify_health(result, args.expected_revision))
+            else:
+                problems.extend(verify_policy(result))
         except (OSError, ValueError) as error:
             message = str(error)
             problems.append(message if message.startswith(path + ":") else f"{path}: {message}")
@@ -95,6 +117,13 @@ def main():
             print(problem, file=sys.stderr)
         return 1
     print("Backend-Vertrag bestätigt (TLS, JSON, Schema und geschützte Autopilot-Route).")
+    reported = build_revision(health_body)
+    if args.expected_revision is not None:
+        print(f"Erwartete Build-Revision bestätigt: {reported}.")
+    elif reported:
+        print(f"Gemeldete Build-Revision (ohne Sollvergleich): {reported}.")
+    else:
+        print("Build-Revision vom Server nicht nachgewiesen.")
     print("Keine Anmeldung, Worker-, Android- oder Release-Abnahme durchgeführt.")
     return 0
 

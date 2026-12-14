@@ -151,11 +151,31 @@ Beide Anfragen müssen ohne Anmeldedaten bleiben. Kontostatus und Abmeldung
 sind in diesem Oberflächentest lokal gesteuert; weder Produktions-Login
 noch Prüfung auf einem physischen Android-Gerät werden damit nachgewiesen.
 
+Nachweis 011: [PR #32](https://github.com/niknight1403/VillaComputer/pull/32),
+[Branch-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49356274525)
+und [Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49357179151).
+Das Branch-Artefakt bestätigt 18 Android-Verbindungstests ohne Fehler.
+
+## 012 – Railway-Beta: Serververtrag und Build-Revision getrennt prüfen
+
+Ein von Railway aus GitHub gebautes Image kann seine vollständige
+Build-Revision aus der im Image abgelegten Markierungsdatei melden.
+Der vorhandene rein lesende HTTPS-Check unterscheidet einen kompatiblen
+Server von einem bestätigten konkreten Build. Für die strengere Prüfung
+die erwartete SHA getrennt aus dem freigegebenen Deployment beziehen:
+
+    python3 -B scripts/check_deployed_backend.py <HTTPS-Adresse> --expected-revision <vollständige-Git-SHA>
+
+Fehlt die Revision, ist sie ungültig oder weicht sie ab, endet dieser Modus
+mit Fehler. Ohne Soll-Revision prüft das Werkzeug nur den Serververtrag.
+Es prüft weder eine Anmeldung noch die Ausführung eines Worker-Auftrags.
+Ein neues Image muss separat ausgerollt werden; dieser Sprint rollt nichts aus.
+
 ## Nächste Kandidaten
 
-012: Vorhandene Railway-Beta-Nachweise gegen die tatsächlich laufende
-Revision prüfen. Danach Rechnerdiagnose, Portfolio-Oberfläche und APK.
-Bereits integrierte parallele Arbeit nicht wiederholen oder doppelt zählen.
+013: Rechnerdiagnose und sichtbaren Worker-Status absichern; danach
+Portfolio-Oberfläche und APK. Bereits integrierte parallele Arbeit
+nicht wiederholen oder doppelt zählen.
 
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

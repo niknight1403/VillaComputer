@@ -56,6 +56,14 @@ def run(directory, shared, source_site, worker_path):
         else:
             raise RuntimeError('PHP did not start')
         assert health['capabilities']['compute_workers'] == ('OFFLINE' if shared else 'NOT_CONFIGURED')
+        marker = site / 'lib/build-revision.txt'
+        assert 'build_revision' not in health
+        fixture_revision = '0123456789abcdef' * 2 + '01234567'
+        marker.write_text(fixture_revision + '\n', encoding='ascii')
+        assert call('health')['build_revision'] == fixture_revision
+        marker.write_text(fixture_revision + '\nX', encoding='ascii')
+        assert 'build_revision' not in call('health')
+        marker.unlink()
         credentials = dict(username='niknight1403', password=secrets.token_hex(24))
         call('auth/login', credentials, expected=401)  # Name alone cannot claim the admin account.
         call('auth/bootstrap', credentials, setup_code='0' * 64, expected=401)
