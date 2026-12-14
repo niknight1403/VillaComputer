@@ -103,5 +103,75 @@ new JobStore($legacy);
 $cols = array_column($legacy->query('PRAGMA table_info(jobs)')->fetchAll(), 'name');
 check(in_array('owner_user_id', $cols, true), 'an older jobs table gets the owner column', $failures, $passes);
 
+
+// --- schema migration with a verified backup -------------------------------
+$dir = sys_get_temp_dir() . '/vc-migrate-' . bin2hex(random_bytes(4));
+mkdir($dir, 0700, true);
+$file = $dir . '/app.db';
+$old = new PDO('sqlite:' . $file, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$old->exec('PRAGMA journal_mode = WAL');
+$old->exec('CREATE TABLE jobs (id TEXT PRIMARY KEY, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 3, worker_id TEXT, lease_expires_at INTEGER, progress REAL NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)');
+$old->exec("INSERT INTO jobs (id, state, updated_at) VALUES ('legacy-1', 'QUEUED', 5)");
+$migrated = new JobStore($old);
+$backups = glob($file . '.pre-job-v2.*.bak') ?: [];
+check(count($backups) === 1, 'a file database is backed up before the migration (got ' . count($backups) . ')', $failures, $passes);
+$copy = new PDO('sqlite:' . $backups[0], null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+check((string)$copy->query('PRAGMA integrity_check')->fetchColumn() === 'ok', 'the backup passes an integrity check', $failures, $passes);
+check((int)$copy->query("SELECT COUNT(*) FROM jobs WHERE id = 'legacy-1'")->fetchColumn() === 1, 'the backup holds the pre-migration rows', $failures, $passes);
+check($migrated->get('legacy-1')['kind'] === 'generic', 'the migration gives old rows the default kind', $failures, $passes);
+check((int)$migrated->get('legacy-1')['checkpoint_seq'] === 0, 'the migration adds the checkpoint counter', $failures, $passes);
+check(count($backups) === 1 && is_file($backups[0]), 'the verified backup stays on disk for a rollback', $failures, $passes);
+$copy = null;
+$old = null;
+foreach ($backups as $f) @unlink($f);
+@unlink($file); @unlink($file . '-wal'); @unlink($file . '-shm'); @rmdir($dir);
+
+// --- claim, checkpoint, retry, dead letter, requeue ------------------------
+$pdo2 = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$pdo2->exec('PRAGMA foreign_keys = ON');
+$s2 = new JobStore($pdo2);
+$s2->create('typed', 2, 100, null, 'file_analysis', ['root' => '/tmp']);
+check($s2->claimNext('w1', ['other_kind'], 100) === null, 'a claim ignores kinds the worker does not offer', $failures, $passes);
+$c = $s2->claimNext('w1', ['file_analysis'], 100, 30);
+check($c !== null && $c['state'] === JOB_LEASED && (int)$c['attempts'] === 1 && $c['worker_id'] === 'w1', 'a claim leases the oldest matching job', $failures, $passes);
+check($s2->claimNext('w2', ['file_analysis'], 100) === null, 'a leased job is never handed out twice', $failures, $passes);
+check(throws(fn() => $s2->saveCheckpoint('typed', 'w2', 1, ['a' => 1], 100)), 'a checkpoint from another worker is refused', $failures, $passes);
+$cp = $s2->saveCheckpoint('typed', 'w1', 1, ['done' => 3], 100);
+check((int)$cp['checkpoint_seq'] === 1, 'a checkpoint is stored', $failures, $passes);
+check(throws(fn() => $s2->saveCheckpoint('typed', 'w1', 1, ['done' => 4], 100)), 'a checkpoint sequence must increase', $failures, $passes);
+$cp = $s2->saveCheckpoint('typed', 'w1', 2, ['done' => 6], 101);
+check((int)$cp['checkpoint_seq'] === 2 && count($s2->checkpoints('typed')) === 2, 'the next checkpoint is accepted', $failures, $passes);
+check(throws(fn() => $s2->saveCheckpoint('typed', 'w1', 3, ['x' => 1], 131)), 'a checkpoint on an expired lease is refused', $failures, $passes);
+
+$s2->applyWorkerEvent('c1', 'typed', JOB_EVENT_STARTED, 'w1', 102);
+$j = $s2->applyWorkerEvent('c2', 'typed', JOB_EVENT_FINISHED, 'w1', 103, ['ok' => false, 'error_class' => JOB_ERROR_TRANSIENT, 'error_message' => 'busy']);
+check($j['state'] === JOB_QUEUED && (int)$j['attempts'] === 1 && $j['worker_id'] === null, 'a transient failure requeues the job and frees the worker', $failures, $passes);
+check($j['dead_lettered_at'] === null, 'a retried job is not dead-lettered', $failures, $passes);
+$c = $s2->claimNext('w1', ['file_analysis'], 104, 30);
+check($c !== null && (int)$c['attempts'] === 2, 'the retry is attempt 2', $failures, $passes);
+$s2->applyWorkerEvent('c3', 'typed', JOB_EVENT_STARTED, 'w1', 105);
+$j = $s2->applyWorkerEvent('c4', 'typed', JOB_EVENT_FINISHED, 'w1', 106, ['ok' => false, 'error_class' => JOB_ERROR_TRANSIENT, 'error_message' => 'busy']);
+check($j['state'] === JOB_FAILED, 'a transient failure without attempts left fails the job', $failures, $passes);
+check($j['dead_lettered_at'] !== null, 'an exhausted job is dead-lettered', $failures, $passes);
+check(count($s2->deadLetters()) === 1, 'the dead-letter queue holds the job', $failures, $passes);
+$j = $s2->requeue('typed', 107);
+check($j['state'] === JOB_QUEUED && (int)$j['attempts'] === 0 && $j['dead_lettered_at'] === null, 'a requeue restores the job and its attempt budget', $failures, $passes);
+check(count($s2->checkpoints('typed')) === 2, 'a requeue keeps the checkpoints', $failures, $passes);
+check(count($s2->deadLetters()) === 0, 'a requeued job leaves the dead-letter queue', $failures, $passes);
+check(throws(fn() => $s2->requeue('typed', 108)), 'a queued job cannot be requeued', $failures, $passes);
+
+// --- result storage and duplicate delivery --------------------------------
+$s2->create('ok-job', 1, 200, null, 'data_processing');
+$s2->claimNext('w1', ['data_processing'], 200, 30);
+$s2->applyWorkerEvent('r1', 'ok-job', JOB_EVENT_STARTED, 'w1', 201);
+$j = $s2->applyWorkerEvent('r2', 'ok-job', JOB_EVENT_FINISHED, 'w1', 202, ['ok' => true, 'result' => ['files' => 7]]);
+check($j['state'] === JOB_SUCCEEDED && json_decode((string)$j['result'], true) === ['files' => 7], 'a successful result is stored', $failures, $passes);
+check(abs((float)$j['progress'] - 1.0) < 1e-9, 'a successful job reports full progress', $failures, $passes);
+$again = $s2->applyWorkerEvent('r3', 'ok-job', JOB_EVENT_FINISHED, 'w1', 203, ['ok' => true, 'result' => ['files' => 7]]);
+$events = (int)$pdo2->query("SELECT COUNT(*) FROM job_events WHERE job_id = 'ok-job'")->fetchColumn();
+check($again['state'] === JOB_SUCCEEDED && $events === 3, "a repeated identical result writes no new event (got $events)", $failures, $passes);
+check(throws(fn() => $s2->applyWorkerEvent('r4', 'ok-job', JOB_EVENT_FINISHED, 'w1', 204, ['ok' => true, 'result' => ['files' => 8]])), 'a different result after success is rejected', $failures, $passes);
+check(throws(fn() => $s2->create('bad-kind', 1, 300, null, 'Not A Kind')), 'an invalid job kind is refused at creation', $failures, $passes);
+
 echo "\n$passes passed, $failures failed\n";
 exit($failures === 0 ? 0 : 1);
