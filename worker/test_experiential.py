@@ -28,6 +28,7 @@ class GatewayTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.gw = ExperientialGateway()
         self.gw.allow_credits = False
+        self.gw.adaptive_free = False
         self.msg = [{"role": "user", "content": "Hello"}]
         self.reply = {"choices": [{"message": {"content": "Hi"}, "finish_reason": "stop"}],
                       "usage": {"cost": 0, "total_tokens": 2}}
@@ -91,6 +92,43 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(self.gw.complete(self.msg)["model"], LUNA)
             models = [c.args[2]["model"] for c in req.call_args_list if c.args[0] == "POST"]
             self.assertEqual(models, [ASTRA, LUNA, LUNA])
+
+    def test_adaptive_routing_preserves_explicit_preference(self):
+        self.gw.adaptive_free = True
+        for _ in range(3):
+            self.gw.route_metrics.record(ASTRA, False, False, 2.0, True)
+            self.gw.route_metrics.record(LUNA, False, False, 0.1, True)
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [row(), row(LUNA), row("paid")]}, self.reply, self.reply]) as req:
+            result = self.gw.complete(self.msg)
+            self.assertEqual(result["model"], LUNA)
+            self.assertGreaterEqual(result["performance"]["request_duration_ms"], 0)
+            self.assertEqual(result["performance"]["gateway_attempts"], 1)
+            self.assertEqual(self.gw.complete(self.msg, model=ASTRA)["model"], ASTRA)
+            self.assertEqual([x.args[2]["model"] for x in req.call_args_list if x.args[0]=="POST"],
+                             [LUNA, ASTRA])
+
+    def test_adaptive_routing_never_bypasses_eligibility(self):
+        self.gw.adaptive_free = True
+        for _ in range(3):
+            self.gw.route_metrics.record(ASTRA, False, True, 2.0, True)
+            self.gw.route_metrics.record(LUNA, False, True, 0.1, True)
+        no_tools = dict(row(LUNA), supports_tools=False)
+        tool = {"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [row(), no_tools]}, self.reply]) as req:
+            self.assertEqual(self.gw.complete(self.msg, tools=[tool])["model"], ASTRA)
+            self.assertEqual(req.call_count, 2)
+
+    def test_attempt_observations_do_not_require_extra_requests(self):
+        with patch.object(self.gw, "request", side_effect=[
+                {"data": [row(), row(LUNA)]}, GatewayError("rate",429), self.reply]) as req:
+            result = self.gw.complete(self.msg)
+            self.assertEqual(result["performance"]["gateway_attempts"], 2)
+            observed = {x["model"]: x for x in self.gw.route_metrics.snapshot()}
+            self.assertEqual(observed[ASTRA]["failures"], 1)
+            self.assertEqual(observed[LUNA]["successes"], 1)
+            self.assertEqual(req.call_count, 3)
 
     def test_missing_prices_fail_closed(self):
         with patch.object(self.gw, "request", return_value={"data": [{"id": ASTRA}]}) as req:
