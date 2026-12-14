@@ -25,10 +25,13 @@ MAX_RESPONSE = 1024 * 1024
 
 class GatewayError(Exception):
     """Only locally generated safe error strings."""
-    def __init__(self, code, status=0):
+    def __init__(self, code, status=0, retry_after=None):
         super().__init__(code)
         self.code = code
         self.status = status
+        value = retry_after.strip() if isinstance(retry_after, str) else ""
+        self.retry_after = (min(int(value), 86400) if value.isascii() and
+                            value.isdigit() and len(value) <= 9 else 0)
 
 
 def free_model(row):
@@ -65,6 +68,7 @@ class ExperientialGateway:
         self.key = get_key()
         self.models = configured_models()
         self.cooldown = {}
+        self.backoff = {}
         self.catalog = {}
         self.catalog_until = 0
         self.halted = False
@@ -86,7 +90,8 @@ class ExperientialGateway:
             conn.request(method, path, None if body is None else json.dumps(body).encode(), headers)
             reply = conn.getresponse()
             if not 200 <= reply.status < 300:
-                raise GatewayError("EXPLABS_HTTP_" + str(reply.status), reply.status)
+                raise GatewayError("EXPLABS_HTTP_" + str(reply.status), reply.status,
+                                   reply.getheader("Retry-After"))
             if stream:
                 if "text/event-stream" not in reply.getheader("Content-Type", "").lower():
                     raise GatewayError("EXPLABS_INVALID_STREAM")
@@ -277,7 +282,10 @@ class ExperientialGateway:
                     raise
                 if error.status not in (429, 500, 502, 503, 504):
                     raise
-                self.cooldown[route] = time.monotonic() + (900 if error.status == 429 else 60)
+                minimum = 900 if error.status == 429 else 60
+                delay = min(1800, max(minimum, self.backoff.get(route, 0) * 2))
+                self.backoff[route] = delay
+                self.cooldown[route] = time.monotonic() + max(delay, error.retry_after)
                 continue
             try:
                 choice = reply["choices"][0]
@@ -310,6 +318,9 @@ class ExperientialGateway:
                 self.route_metrics.record(route, stream, tools is not None,
                                           time.monotonic() - started, False)
                 raise GatewayError("EXPLABS_UNEXPECTED_COST")
+            # Only a validated completion can restore the normal retry interval.
+            self.backoff.pop(route, None)
+            self.cooldown.pop(route, None)
             elapsed = max(0.0, time.monotonic() - started)
             result = {"provider": "experiential", "model": route,
                       "performance": {"request_duration_ms": round(elapsed * 1000),

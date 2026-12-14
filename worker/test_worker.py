@@ -184,6 +184,17 @@ class TestFileAnalysis(unittest.TestCase):
         (self.base / "b" / "y.txt").write_bytes(b"12")
         (self.base / "top.txt").write_bytes(b"1")
 
+    def test_inventory_uses_only_regular_manifest_names(self):
+        for name in ("package.json", "pnpm-lock.yaml", "package-lock.json", "README.md", ".env"):
+            (self.base / name).write_text("never-return-this")
+        (self.base / "go.mod").symlink_to(self.base / ".env")
+        (self.base / "Cargo.toml").mkdir()
+        result = analyze_files(".", base=str(self.base))
+        self.assertEqual(result["project"], {"detected": ["node", "npm", "pnpm"],
+            "multiple_node_lockfiles": True, "has_readme": True, "has_gitignore": False})
+        self.assertNotIn("never-return-this", str(result))
+        self.assertNotIn(".env", str(result))
+
     def test_counts_real_files(self):
         result = analyze_files(".", base=str(self.base))
         self.assertEqual(result["files"], 3)
