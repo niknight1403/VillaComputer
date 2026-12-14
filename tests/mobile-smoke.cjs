@@ -13,7 +13,7 @@ async function main() {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, JSON.stringify(viewport))
       const manifestLink = await page.locator('link[rel="manifest"]').getAttribute('href')
       assert.ok(manifestLink)
-      const manifestResponse = await page.request.get(manifestLink)
+      const manifestResponse = await page.request.get(new URL(manifestLink, page.url()).href)
       assert.ok(manifestResponse.ok())
       const manifest = await manifestResponse.json()
       assert.equal(manifest.display, 'standalone')
@@ -21,7 +21,7 @@ async function main() {
       for (const size of [192, 512]) {
         const icon = manifest.icons.find(icon => icon.sizes === size + 'x' + size && icon.purpose === 'any')
         assert.ok(icon)
-        const response = await page.request.get(icon.src)
+        const response = await page.request.get(new URL(icon.src, page.url()).href)
         assert.ok(response.ok())
         assert.match(response.headers()['content-type'], /image\/png/)
         const png = await response.body()
