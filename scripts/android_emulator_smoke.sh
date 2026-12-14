@@ -120,11 +120,14 @@ PY
 done
 [[ "$visible" == true ]]
 [[ "$(adb_cmd shell pidof "$pkg" | tr -d '\r')" =~ ^[0-9]+$ ]]
+adb_cmd exec-out screencap -p > "$out/dashboard.png"
+python3 "$(dirname "$0")/android_emulator_settings.py" "$out"
+connectivity="$(adb_cmd shell dumpsys connectivity | tr -d '\r')"
+grep -Eq '^Active default network: none[[:space:]]*$' <<< "$connectivity"
 adb_cmd logcat -b crash -d -v brief > "$out/crash.txt"
 if grep -Fq "Process: $pkg," "$out/crash.txt"; then
   echo "Ein App-Absturz wurde auf dem Emulator erkannt."; exit 1
 fi
-adb_cmd exec-out screencap -p > "$out/dashboard.png"
 python3 - "$out/dashboard.png" "$out/emulator-evidence.json" "$GITHUB_SHA" "$digest" "$version" <<'PY'
 import json, pathlib, sys
 image, path, sha, digest, version = sys.argv[1:]
@@ -134,6 +137,7 @@ pathlib.Path(path).write_text(json.dumps({
     "package": "com.villacomputer.app.debug", "version_code": int(version),
     "api_level": 34, "architecture": "x86_64", "fresh_install": True,
     "dashboard_visible_offline": True, "app_crash_detected": False,
+    "http_address_rejected_inline_offline": True, "saved_address_unchanged_after_restart": True,
     "backend_or_login_tested": False, "physical_device": False,
     "upgrade_tested": False, "release_eligible": False,
 }, indent=2) + "\n")
