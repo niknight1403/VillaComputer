@@ -83,10 +83,21 @@ class VillaRepository(private val db: VillaLocalDatabase) {
             val token = db.loadToken() ?: return RepoResult.Error("Anmeldung erforderlich.")
             val resp = ApiClient.syncBatch(settings.baseUrl, token, pending)
             if (resp.ok) {
-                db.removeMutationsById(resp.appliedIds)
+                if (token != db.loadToken()) {
+                    return RepoResult.Error("Sitzung hat sich geändert. Lokale Aufträge wurden nicht als erledigt markiert.")
+                }
+                val removed = db.acknowledgeSyncBatch(pending, resp.appliedIds)
+                if (removed == 0) {
+                    return RepoResult.Error("Server hat keinen lokalen Auftrag bestätigt.")
+                }
                 val state = resp.toVillaState()
                 db.saveSnapshot(state)
-                RepoResult.Live(state, message = "${resp.appliedIds.size} Element(e) erfolgreich synchronisiert.")
+                val message = if (removed < pending.size) {
+                    "$removed von ${pending.size} Aufträgen bestätigt. Nicht bestätigte Aufträge bleiben gespeichert."
+                } else {
+                    "$removed Auftrag/Aufträge bestätigt."
+                }
+                RepoResult.Live(state, message = message)
             } else {
                 RepoResult.Error("Synchronisierung vom Server abgelehnt.")
             }

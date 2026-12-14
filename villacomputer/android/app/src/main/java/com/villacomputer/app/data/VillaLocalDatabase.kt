@@ -259,6 +259,30 @@ class VillaLocalDatabase(context: Context) : SQLiteOpenHelper(
         writableDatabase.delete("sync_queue", "client_mutation_id IN ($placeholders)", mutationIds.toTypedArray())
     }
 
+    /**
+     * A response can only acknowledge rows from the batch it answers.
+     * Match the original SQLite row too, so a newly queued row with the
+     * same client ID cannot be deleted by an older reply.
+     */
+    fun acknowledgeSyncBatch(sent: List<SyncQueueItem>, appliedIds: List<String>): Int {
+        val accepted = appliedIds.toHashSet()
+        if (accepted.isEmpty()) return 0
+        val matching = sent.filter { it.clientMutationId in accepted }
+        if (matching.isEmpty()) return 0
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val removed = matching.sumOf { entry ->
+                db.delete("sync_queue", "id = ? AND client_mutation_id = ?",
+                    arrayOf(entry.id.toString(), entry.clientMutationId))
+            }
+            db.setTransactionSuccessful()
+            return removed
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getDbStats(): LocalDbStats {
         val snap = getKv(KEY_SNAPSHOT)
         var pending = 0

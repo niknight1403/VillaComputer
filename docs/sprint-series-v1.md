@@ -280,5 +280,17 @@ mit anderem Inhalt wird nicht überschrieben. Der SQLite-Regressionscheck
 schließt und öffnet die Datenbank neu und prüft, dass nur eine bestätigte
 Auftrags-ID entfernt wird. Keine Serveranfrage und kein Live-Auftrag.
 
+Nachweis 019: [PR #41](https://github.com/niknight1403/VillaComputer/pull/41),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49405707729).
+SQLite- und Emulator-Artefakte wurden separat per SHA-256 abgeglichen.
+
+## 020 – Nur bestätigte Aufträge entfernen
+
+Eine Sync-Antwort kann nur die tatsächlich versandten und noch identischen
+lokalen Zeilen bestätigen. Doppelte und fremde IDs erhöhen den Erfolg nicht;
+fehlende Bestätigungen lassen Aufträge in der Warteschlange. Der lokale
+SQLite-Test belegt auch den Schutz neu angelegter Zeilen gleicher ID.
+Das Produktions-Backend wird nicht geändert oder für Mutationen aktiviert.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
