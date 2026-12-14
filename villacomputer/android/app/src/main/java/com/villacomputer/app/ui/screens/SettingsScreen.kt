@@ -13,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -41,7 +42,8 @@ fun SettingsScreen(
     var apiUrlInput by remember(settings.baseUrl) { mutableStateOf(settings.baseUrl) }
     var deviceNameInput by remember(settings.deviceName) { mutableStateOf(settings.deviceName) }
     var showAuthDialog by remember { mutableStateOf(false) }
-    var addressError by remember(settings.baseUrl) { mutableStateOf<String?>(null) }
+    // A session change can dismiss the old error but must not overwrite the address draft.
+    var addressError by remember(settings.baseUrl, ui.user != null) { mutableStateOf<String?>(null) }
 
     fun submitConnection(action: (String) -> Unit) {
         addressError = commitBackendAddress(
@@ -63,7 +65,7 @@ fun SettingsScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("villa-settings"),
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

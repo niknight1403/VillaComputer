@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.villacomputer.app.data.ApiClient
 import com.villacomputer.app.data.backendLogoutMessage
+import com.villacomputer.app.data.BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT
 import com.villacomputer.app.data.INVALID_BACKEND_ADDRESS
 import com.villacomputer.app.data.parseBackendOrigin
 import com.villacomputer.app.data.RepoResult
@@ -481,7 +482,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             return false
         }
         if (changedOrigin && repo.loadToken() != null) {
-            _uiState.update { it.copy(bannerMessage = "Vor einem Serverwechsel bitte abmelden.") }
+            _uiState.update { it.copy(bannerMessage = BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT) }
             return false
         }
         repo.saveSettings(next)
