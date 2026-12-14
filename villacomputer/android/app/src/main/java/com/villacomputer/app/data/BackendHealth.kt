@@ -2,8 +2,10 @@ package com.villacomputer.app.data
 
 import com.villacomputer.app.model.HealthResponse
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
 import okhttp3.Response
 
 private val schemaPattern = Regex("([0-9]{1,6})[.]([0-9]{1,6})")
@@ -79,3 +81,20 @@ internal fun readBackendHealth(response: Response): HealthResponse {
         throw HealthReplyFailure("Die JSON-Antwort des Backends ist unvollständig oder ungültig.")
     }
 }
+
+internal suspend fun probeBackendHealth(
+    baseUrl: String,
+    client: OkHttpClient = ApiClient.http,
+): RepoResult<HealthResponse> =
+    try {
+        val h = ApiClient.checkHealth(baseUrl, client)
+        RepoResult.Live(h, message = backendHealthSummary(h))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: HealthReplyFailure) {
+        RepoResult.Error(e.message ?: "Serverantwort konnte nicht geprüft werden.")
+    } catch (e: IllegalArgumentException) {
+        RepoResult.Error("Verbindungstest fehlgeschlagen. Prüfe die HTTPS-Adresse und die Serverantwort.")
+    } catch (e: Exception) {
+        RepoResult.Error(connectionFailureMessage(e))
+    }

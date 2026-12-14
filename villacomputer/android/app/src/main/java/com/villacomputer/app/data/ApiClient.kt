@@ -104,9 +104,10 @@ object ApiClient {
             .header("Accept", "application/json").get().build()
     }
 
-    suspend fun checkHealth(baseUrl: String): HealthResponse = withContext(Dispatchers.IO) {
-        http.newCall(healthRequest(baseUrl)).execute().use(::readBackendHealth)
-    }
+    internal suspend fun checkHealth(baseUrl: String, client: OkHttpClient): HealthResponse =
+        withContext(Dispatchers.IO) {
+            client.newCall(healthRequest(baseUrl)).execute().use(::readBackendHealth)
+        }
 
     suspend fun authLogin(
         baseUrl: String,
