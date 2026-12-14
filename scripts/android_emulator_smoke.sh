@@ -18,8 +18,8 @@ adb_cmd() { timeout 35s adb -s "$serial" "$@"; }
   echo "Kein funktionaler KVM-Zugriff für den x86_64-Emulator."; exit 1;
 }
 for directory in "$ANDROID_SDK_ROOT" "$RUNNER_TEMP"; do
-  [[ "$(df --output=avail -k "$directory" | tail -1)" -ge 7340032 ]] || {
-    echo "Weniger als 7 GiB für SDK oder Emulator verfügbar."; exit 1;
+  [[ "$(df --output=avail -k "$directory" | tail -1)" -ge 9437184 ]] || {
+    echo "Weniger als 9 GiB für SDK oder Emulator verfügbar."; exit 1;
   }
 done
 read -r digest version < <(python3 - "$evidence" "$GITHUB_SHA" <<'PY'
@@ -38,13 +38,17 @@ printf '%s  %s\n' "$digest" "$apk" | sha256sum -c
 
 image='system-images;android-34;google_apis;x86_64'
 sdk="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin"
-timeout 450s "$sdk/sdkmanager" "platform-tools" "emulator" "$image" > "$out/sdk.log" 2>&1 || {
-  tail -40 "$out/sdk.log"; exit 1;
-}
+# Bypass sdkmanager's broken ZIP extraction while retaining the same official
+# API 34 x86_64 image and emulator. Only exact, independently verified bytes
+# are extracted. Both ZIPs are deleted as soon as their extraction succeeds.
+bash "$(dirname "$0")/prepare_android_emulator_sdk.sh" "$ANDROID_SDK_ROOT" "$RUNNER_TEMP" \
+  > "$out/sdk.log" 2>&1 || { tail -40 "$out/sdk.log"; exit 1; }
 export PATH="$ANDROID_SDK_ROOT/platform-tools:$PATH"
 export ANDROID_AVD_HOME="$RUNNER_TEMP/vc-smoke-avd"
 mkdir -p "$ANDROID_AVD_HOME"
-printf 'no\n' | timeout 60s "$sdk/avdmanager" create avd --name villa-ci-smoke --package "$image"
+printf 'no\n' | timeout 60s "$sdk/avdmanager" create avd --name villa-ci-smoke --package "$image" > "$out/avdmanager.log" 2>&1 || {
+  tail -40 "$out/avdmanager.log"; exit 1;
+}
 emulator="$ANDROID_SDK_ROOT/emulator/emulator"
 "$emulator" -avd villa-ci-smoke -port 5554 -accel on -gpu swiftshader_indirect \
   -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data -partition-size 2048 \
