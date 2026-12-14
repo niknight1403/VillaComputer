@@ -67,13 +67,11 @@ class VillaRepository(private val db: VillaLocalDatabase) {
         }
     }
 
-    suspend fun logout(settings: AppSettings) {
-        val token = db.loadToken()
-        if (!token.isNullOrBlank()) {
-            runCatching { ApiClient.authLogout(settings.baseUrl, token) }
-        }
-        db.clearAuth()
-    }
+    internal suspend fun logout(settings: AppSettings): BackendLogoutResult = completeBackendLogout(
+        token = db.loadToken(),
+        revoke = { token -> ApiClient.authLogout(settings.baseUrl, token).ok },
+        clear = { db.clearAuth() },
+    )
 
     suspend fun testHealth(baseUrl: String): RepoResult<HealthResponse> {
         return try {

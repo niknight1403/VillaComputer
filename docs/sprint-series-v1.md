@@ -109,10 +109,23 @@ keine Anfrage aus. Eine abgelehnte Änderung während einer Anmeldung startet
 auch keine Synchronisierung gegen den alten Server. Der Android-Test prüft
 die Reihenfolge und weist die Nichtausführung der Callbacks nach.
 
+Nachweis 008: [PR #26](https://github.com/niknight1403/VillaComputer/pull/26),
+[Branch-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49327126507)
+und [Main-Regression](https://github.com/niknight1403/VillaComputer/actions/runs/49333884782)
+auf einem Nachfolger mit den Adressprüfungen.
+
+## 009 – Verlässliche Abmeldung vor einem Serverwechsel
+
+Die App löscht die lokale Anmeldung auch dann, wenn der bisherige Server
+nicht erreichbar ist. Einen serverseitigen Widerruf meldet sie nur, wenn
+der Server ihn bestätigt. Während die Abmeldung läuft, ist ein zweiter
+Abmeldeversuch über die Schaltfläche gesperrt. Tests unterscheiden Offline-
+Fehler, abgelehnte und bestätigte Widerrufe sowie eine fehlende lokale Sitzung.
+
 ## Nächster Kandidat
 
-009: Beim Speichern einer gültigen Serveradresse den Statusübergang und
-die Abmeldung bei einem Serverwechsel verständlicher machen.
+010: Eine abgewiesene Serveradressänderung direkt am Eingabefeld erklären
+und den Entwurf beim Abmelden erhalten.
 
-Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
-und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.
+Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
+oder eine signierte Produktions-APK.

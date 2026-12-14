@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.villacomputer.app.data.ApiClient
+import com.villacomputer.app.data.backendLogoutMessage
 import com.villacomputer.app.data.INVALID_BACKEND_ADDRESS
 import com.villacomputer.app.data.parseBackendOrigin
 import com.villacomputer.app.data.RepoResult
@@ -54,6 +55,7 @@ data class VillaUiState(
     val bannerMessage: String? = null,
     val backendCheckMessage: String? = null,
     val isCheckingBackend: Boolean = false,
+    val isSigningOut: Boolean = false,
     val cascadeTrace: List<String> = emptyList(),
     val cpuHistory: List<Float> = emptyList(),
     val gpuHistory: List<Float> = emptyList(),
@@ -527,15 +529,18 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
+        if (_uiState.value.isSigningOut) return
+        _uiState.update { it.copy(isSigningOut = true) }
         viewModelScope.launch {
-            repo.logout(_uiState.value.settings)
+            val result = repo.logout(_uiState.value.settings)
             workerRefresh?.cancel()
             _uiState.update {
                 it.copy(
                     user = null,
                     workerStatus = null, workerError = null, submittingDiagnostics = false, updatingWorker = null,
                     isOnline = false,
-                    bannerMessage = "Abgemeldet – Token lokal und auf dem Server widerrufen.",
+                    isSigningOut = false,
+                    bannerMessage = backendLogoutMessage(result),
                 )
             }
         }

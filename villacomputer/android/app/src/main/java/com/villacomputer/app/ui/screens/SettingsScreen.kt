@@ -105,6 +105,7 @@ fun SettingsScreen(
                     if (ui.user != null) {
                         OutlinedButton(
                             onClick = onLogout,
+                            enabled = !ui.isSigningOut,
                             modifier = Modifier.height(44.dp),
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = "Abmelden", modifier = Modifier.size(16.dp))
