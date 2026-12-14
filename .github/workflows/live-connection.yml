@@ -2,7 +2,7 @@ name: VillaComputer live connection
 on:
   push:
     branches:
-      - release/connection-1.0.1-beta.2
+      - release/connection-1.0.1-beta.3
       - main
     paths:
       - '.github/workflows/live-connection.yml'
@@ -21,4 +21,4 @@ jobs:
           persist-credentials: false
       - name: Verify the configured HTTPS backend from an independent network
         run: |
-          python3 -B scripts/check_deployed_backend.py https://villacomputer-api.tooyn.io
+          python3 -B scripts/check_deployed_backend.py https://villacomputer-api-production.up.railway.app

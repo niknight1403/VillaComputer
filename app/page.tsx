@@ -101,7 +101,7 @@ export default function Page() {
               </ul>
             </details>
           ))}
-          <a className={styles.jump} href={repo + '/actions/runs/49327915118'}>Serverprüfung vom 14.12.2026 · HTTP 503 ↗</a>
+          <a className={styles.jump} href={repo + '/actions/runs/49327915118'}>Früherer Server · HTTP 503 am 14.12.2026 ↗</a>
         </section>
         <InstallApp />
         <footer className={styles.footer}><p className={styles.muted}>Quelle RELEASE_GATE.json · Geprüfter Commit {audit.auditedCommit.slice(0, 7)}. Der Bericht bildet den damaligen Stand ab.</p></footer>

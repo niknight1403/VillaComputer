@@ -25,7 +25,7 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Sicherer HTTPS-JSON-Client für das VillaComputer-Backend (https://villacomputer-api.tooyn.io).
+ * Sicherer HTTPS-JSON-Client für das VillaComputer-Backend (https://villacomputer-api-production.up.railway.app).
  * Sendet Sitzungstoken ausschließlich im Authorization-Header.
  */
 object ApiClient {

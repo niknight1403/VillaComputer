@@ -1,6 +1,6 @@
-# VillaComputer 1.0.1 Beta 2
+# VillaComputer 1.0.1 Beta 3
 
-Die Android-Testversion (Versionscode 3) läuft unter com.villacomputer.app.debug
+Die Android-Testversion (Versionscode 4) läuft unter com.villacomputer.app.debug
 getrennt von der bisherigen App. Sie übernimmt keine Konten oder Serverdaten.
 Bei einer älteren Debug-Installation mit abweichender Signatur kann Android
 ein direktes Update ablehnen. Nur für Testdaten verwenden.

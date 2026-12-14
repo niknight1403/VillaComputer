@@ -297,7 +297,7 @@ data class SyncQueueItem(
 data class AppSettings(
     val darkTheme: Boolean = true,
     val refreshIntervalSeconds: Int = 10,
-    val baseUrl: String = "https://villacomputer-api.tooyn.io",
+    val baseUrl: String = "https://villacomputer-api-production.up.railway.app",
     val alertNodeOffline: Boolean = true,
     val alertQuotaFallback: Boolean = true,
     val alertJobError: Boolean = true,

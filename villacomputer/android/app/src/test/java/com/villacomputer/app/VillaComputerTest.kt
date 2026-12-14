@@ -53,10 +53,10 @@ class VillaComputerTest {
 
     @Test
     fun apiRouteUrlBuildsCorrectly() {
-        val url = ApiClient.buildRouteUrl("https://villacomputer-api.tooyn.io/", "/api/v1/state")
-        assertEquals("https://villacomputer-api.tooyn.io/api.php?route=%2Fapi%2Fv1%2Fstate", url)
-        val logoutUrl = ApiClient.buildRouteUrl("https://villacomputer-api.tooyn.io", "/api/v1/auth/logout")
-        assertEquals("https://villacomputer-api.tooyn.io/api.php?route=%2Fapi%2Fv1%2Fauth%2Flogout", logoutUrl)
+        val url = ApiClient.buildRouteUrl("https://villacomputer-api-production.up.railway.app/", "/api/v1/state")
+        assertEquals("https://villacomputer-api-production.up.railway.app/api.php?route=%2Fapi%2Fv1%2Fstate", url)
+        val logoutUrl = ApiClient.buildRouteUrl("https://villacomputer-api-production.up.railway.app", "/api/v1/auth/logout")
+        assertEquals("https://villacomputer-api-production.up.railway.app/api.php?route=%2Fapi%2Fv1%2Fauth%2Flogout", logoutUrl)
     }
 
     @Test

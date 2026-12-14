@@ -1,9 +1,9 @@
 {
   "projectId": "villacomputer-api",
   "title": "VillaComputer Backend",
-  "baseUrl": "https://villacomputer-api.tooyn.io",
-  "defaultUrl": "https://villacomputer-api.tooyn.io",
+  "baseUrl": "https://villacomputer-api-production.up.railway.app",
+  "defaultUrl": "https://villacomputer-api-production.up.railway.app",
   "customDomain": "",
-  "siteDir": "/work/projects/villacomputer-api/site",
-  "workDir": "/work/projects/villacomputer-api/work"
+  "siteDir": "/var/www/html",
+  "workDir": "/data/villa"
 }
