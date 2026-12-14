@@ -8,6 +8,15 @@ on:
       - 'package.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/mobile-ui.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'tests/mobile-smoke.cjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/mobile-ui.yml'
   workflow_dispatch:
 permissions:
   contents: read
