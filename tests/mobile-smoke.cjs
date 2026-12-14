@@ -1,5 +1,62 @@
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
+const { execFileSync } = require('node:child_process')
+
+const reports = JSON.parse(execFileSync('python3', ['-B', '-c', `
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from worker.worker import analyze_files
+
+with TemporaryDirectory() as d:
+    before = analyze_files(".", base=d)
+    for name in ("package.json", "package-lock.json", "pnpm-lock.yaml", "README.md"):
+        (Path(d) / name).write_text("fixture", encoding="utf-8")
+    print(json.dumps({"empty": before, "project": analyze_files(".", base=d)}))
+`], { encoding: 'utf8' }))
+
+async function verifyProjectReports(page) {
+  const panel = page.getByRole('region', {name:'Projektanalyse'})
+  assert.equal(await panel.getByRole('status').count(), 1)
+  const input = panel.getByLabel('Projektbericht auswählen')
+  const requests = []
+  const track = request => requests.push([request.method(), request.url()])
+  page.on('request', track)
+  const upload = (obj) => input.setInputFiles({
+    name: 'inventory.json', mimeType:'application/json',
+    buffer: Buffer.isBuffer(obj) ? obj : Buffer.from(JSON.stringify(obj)),
+  })
+
+  await panel.getByText('Noch kein Projektbericht geladen.', {exact:true}).waitFor()
+  await upload(reports.empty)
+  await panel.getByText('Der Bericht enthält keine Dateien oder Ordner.', {exact:true}).waitFor()
+  await panel.getByText('Keine bekannten Build-Dateien erkannt.', {exact:true}).waitFor()
+
+  await upload({kind:'file_analysis', state:'SUCCEEDED', result:reports.project})
+  await panel.getByText('Projektbericht geladen.', {exact:true}).waitFor()
+  await panel.getByText('4 Dateien · 0 Ordner', {exact:true}).waitFor()
+  await panel.getByText('npm- und pnpm-Lockdateien erkannt.', {exact:false}).waitFor()
+
+  await upload({...reports.project, truncated:true})
+  await panel.getByText('Unvollständiger Projektbericht.', {exact:true}).waitFor()
+  await panel.getByText('4 Dateien · 0 Ordner (Teilstand)', {exact:true}).waitFor()
+
+  await upload({kind:'file_analysis', state:'RUNNING', result:reports.project})
+  await panel.getByText('Projektbericht konnte nicht gelesen werden.', {exact:true}).waitFor()
+  assert.equal(await panel.getByText('4 Dateien · 0 Ordner', {exact:false}).count(), 0)
+  await upload(Buffer.alloc(256 * 1024 + 1, 0x20))
+  await panel.getByText('Projektbericht konnte nicht gelesen werden.', {exact:true}).waitFor()
+
+  await upload(reports.project)
+  const remove = panel.getByRole('button', {name:'Bericht entfernen'})
+  const buttonBox = await remove.boundingBox()
+  assert.ok(buttonBox && buttonBox.height >= 44)
+  await remove.click()
+  await panel.getByText('Noch kein Projektbericht geladen.', {exact:true}).waitFor()
+  assert.equal(await remove.count(), 0)
+  assert.deepEqual(requests, [], 'report import/export must not make any network request')
+  page.off('request', track)
+}
 
 async function main() {
   const browser = await chromium.launch({ headless: true })
@@ -34,7 +91,7 @@ async function main() {
       assert.ok(await page.getByText('Die Web-App benötigt eine erreichbare HTTPS-Bereitstellung.', {exact:false}).isVisible())
       await help.click()
       const nav = page.getByRole('navigation', { name: 'Dashboard-Navigation' })
-      for (const [label, hash] of [['Dienste','#services'],['Audit','#audit'],['Release','#release'],['Übersicht','#overview']]) {
+      for (const [label, hash] of [['Dienste','#services'],['Projekte','#portfolio'],['Audit','#audit'],['Release','#release'],['Übersicht','#overview']]) {
         const link = nav.getByRole('link', {name:label})
         const box = await link.boundingBox()
         assert.ok(box && box.height >= 44)
@@ -42,6 +99,7 @@ async function main() {
         await page.waitForURL('**/' + hash)
         assert.equal(await page.locator(hash).count(),1)
       }
+      await verifyProjectReports(page)
       assert.equal(await page.locator('#release').getByText('Blockiert',{exact:true}).count(),1)
       const audit = require('../RELEASE_GATE.json')
       const pending = audit.gates.filter(check => check.status !== 'VERIFIED').length

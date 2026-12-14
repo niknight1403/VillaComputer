@@ -74,3 +74,12 @@
   .nav a { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; }
   .nav { padding-block: 2px max(2px, env(safe-area-inset-bottom, 0px)); }
 }
+
+.inventory { display: grid; min-width: 0; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+.inventory > button { justify-self: start; margin: 0; }
+.fileLabel, .inventoryStatus { font-weight: 700; }
+.fileInput { display: block; width: 100%; max-width: 28rem; min-width: 0; min-height: 48px; color: var(--ink); font: inherit; scroll-margin-block-end: 84px; }
+.fileInput::file-selector-button { min-height: 48px; margin-inline-end: 8px; padding: 6px 10px; border: 1px solid #6faac6; border-radius: 10px; color: var(--ink); background: #193751; font: inherit; cursor: pointer; }
+.fileInput:focus-visible { outline: 2px solid #a6e7ff; outline-offset: 3px; }
+.inventoryFacts { border-top: 1px solid var(--line); padding-top: 8px; font-size: 13px; }
+.inventoryFacts p + p { margin-top: 4px; }
