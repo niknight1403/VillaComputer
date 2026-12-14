@@ -58,10 +58,22 @@ konkreter Hinweis auf das notwendige Update. Die Prüfung sendet keine
 Zugangsdaten. Sie behauptet weder eine erfolgreiche Anmeldung noch verfügbare
 Worker. Alte Ergebnisse verschwinden beim Wechsel der Serveradresse.
 
+Nachweis 004: [PR #21](https://github.com/niknight1403/VillaComputer/pull/21),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49293687840).
+Android-Unit-Tests und Debug-APK-Build waren grün; kein Geräte- oder Live-Test.
+
+## 005 – Android meldet fehlerhafte Backend-Antworten verständlich
+
+Der öffentliche Verbindungstest unterscheidet HTTP-Fehler, Weiterleitungen,
+fehlendes JSON, abgeschnittene Antworten und überschrittene Größenlimits.
+Er zeigt keine Antwortinhalte oder Weiterleitungsziele aus Fehlermeldungen an.
+Ein Loopback-Test prüft, dass auf eine tatsächliche 302-Antwort keine zweite
+Anfrage folgt. Die Android-CI legt die gezielten Testergebnisse als XML ab.
+
 ## Nächster Kandidat
 
-005: Tests für den öffentlichen Verbindungscheck um ungültige oder abgeschnittene
-HTTP-/JSON-Antworten erweitern und prüfen, dass keine Weiterleitung erfolgt.
+006: Auffindbarkeit und Bedienung des Verbindungstests auf kleinen
+Bildschirmen mit großer Schrift verbessern und prüfen.
 
 Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
 und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.

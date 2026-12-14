@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit
 object ApiClient {
     val http: OkHttpClient = OkHttpClient.Builder()
         .followRedirects(false)
+        .followSslRedirects(false)
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
@@ -110,17 +111,7 @@ object ApiClient {
     }
 
     suspend fun checkHealth(baseUrl: String): HealthResponse = withContext(Dispatchers.IO) {
-        http.newCall(healthRequest(baseUrl)).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("Verbindungstest: HTTP ${response.code}.")
-            val body = response.body ?: throw IOException("Der Server hat keine Daten geliefert.")
-            val type = body.contentType()
-            if (type == null || type.type != "application" || type.subtype != "json") {
-                throw IOException("Der Server hat keine JSON-Antwort geliefert.")
-            }
-            val source = body.source()
-            if (source.request(65537L)) throw IOException("Die Serverantwort ist größer als 64 KiB.")
-            json.decodeFromString<HealthResponse>(source.readUtf8())
-        }
+        http.newCall(healthRequest(baseUrl)).execute().use(::readBackendHealth)
     }
 
     suspend fun authLogin(
