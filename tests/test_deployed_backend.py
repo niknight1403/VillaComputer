@@ -1,0 +1,36 @@
+import unittest
+
+from scripts.check_deployed_backend import HEALTH, endpoint, verify
+
+
+def health(version="1.3"):
+    return 200, {
+        "ok": True, "service": "VillaComputer Backend", "schema_version": version,
+        "sqlite_driver": "pdo_sqlite", "capabilities": {"compute_workers": "OFFLINE"},
+    }
+
+
+class DeploymentContractTests(unittest.TestCase):
+    def test_android_route_shape(self):
+        self.assertEqual(endpoint("https://example.test/", HEALTH),
+                         "https://example.test/api.php?route=%2Fapi%2Fv1%2Fhealth")
+
+    def test_refuse_non_https_and_embedded_credentials(self):
+        for origin in ("http://example.test", "https://a:b@example.test", "https://example.test/path"):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                endpoint(origin, HEALTH)
+
+    def test_current_contract_even_if_worker_offline(self):
+        self.assertEqual(verify(health(), (401, {"ok": False})), [])
+
+    def test_legacy_backend_and_missing_route_fail(self):
+        status, body = health("1.1")
+        del body["capabilities"]
+        self.assertEqual(len(verify((status, body), (404, {"ok": False}))), 3)
+
+    def test_public_policy_payload_and_malformed_version_fail(self):
+        self.assertEqual(len(verify(health("broken"), (200, {"ok": True}))), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

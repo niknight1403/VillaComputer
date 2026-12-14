@@ -487,9 +487,9 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun login(username: String, password: String) {
+    fun login(username: String, password: String, setupCode: String? = null) {
         viewModelScope.launch {
-            when (val res = repo.login(_uiState.value.settings, username, password)) {
+            when (val res = repo.login(_uiState.value.settings, username, password, setupCode)) {
                 is RepoResult.Live -> {
                     workerRefresh?.cancel()
                     _uiState.update {
