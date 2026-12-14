@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@github/mini-throttle": "2.1.1",
     "@primer/octicons-react": "^19.28.1",
     "@primer/primitives": "^11.9.0",
     "@primer/react": "^38.27.0",
