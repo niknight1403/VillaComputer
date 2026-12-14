@@ -77,6 +77,46 @@ check($count >= 2 && $ok1 === null && $ok2 === null, 'revoking all tokens of a u
 $other = (int)$pdo->query("SELECT id FROM users WHERE username = 'alice'")->fetchColumn();
 check($other === $userId, 'revocation leaves the user record intact', $failures, $passes);
 
+// --- Concurrent failure accounting and window expiry -------------------------
+$_SERVER['REMOTE_ADDR'] = '127.0.0.1';
+$identity = 'parallel-login';
+$children = [];
+$childCode = 'require $argv[1]; $_SERVER["REMOTE_ADDR"]="127.0.0.1"; auth_record_login_failure($argv[2]);';
+for ($i = 0; $i < 8; $i++) {
+    $process = proc_open([PHP_BINARY, '-r', $childCode, dirname(__DIR__) . '/lib/auth.php', $identity],
+        [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    if (!is_resource($process)) throw new RuntimeException('Unable to launch PHP concurrency test');
+    $children[] = [$process, $pipes];
+}
+foreach ($children as [$process, $pipes]) {
+    $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+    fclose($pipes[1]); fclose($pipes[2]);
+    check(proc_close($process) === 0, 'concurrent PHP process: ' . $output, $failures, $passes);
+}
+$attemptRow = $pdo->prepare('SELECT attempts, blocked_until FROM auth_login_attempts WHERE identity_hash = ?');
+$readAttempt = function () use ($attemptRow, $identity): array {
+    $attemptRow->execute([auth_login_identity($identity)]);
+    $row = $attemptRow->fetch();
+    $attemptRow->closeCursor();
+    return $row ?: [];
+};
+check((int)($readAttempt()['attempts'] ?? -1) === 8, 'all eight concurrent failures counted', $failures, $passes);
+check(!auth_login_is_blocked($identity), 'eight attempts remain below threshold', $failures, $passes);
+auth_record_login_failure(strtoupper($identity));
+check(!auth_login_is_blocked($identity), 'ninth failure remains below threshold', $failures, $passes);
+auth_record_login_failure($identity);
+check(auth_login_is_blocked($identity), 'tenth failure blocks the identity', $failures, $passes);
+$blocked = $readAttempt();
+auth_record_login_failure($identity);
+check($readAttempt() === $blocked, 'late concurrent failures do not extend an active block', $failures, $passes);
+$pdo->prepare('UPDATE auth_login_attempts SET window_started_at=?, blocked_until=? WHERE identity_hash=?')
+    ->execute([time() - 901, time() - 1, auth_login_identity($identity)]);
+check(!auth_login_is_blocked($identity), 'expired block is released', $failures, $passes);
+auth_record_login_failure($identity);
+check((int)($readAttempt()['attempts'] ?? -1) === 1, 'expired window resets counter', $failures, $passes);
+auth_clear_login_failures($identity);
+check($readAttempt() === [], 'successful login clears the failure counter', $failures, $passes);
+
 echo "\n$passes passed, $failures failed\n";
 
 foreach (glob($tmpDir . '/*') ?: [] as $f) @unlink($f);

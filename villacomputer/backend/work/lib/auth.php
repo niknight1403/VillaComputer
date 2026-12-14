@@ -97,14 +97,26 @@ function auth_record_login_failure(string $username): void {
     $pdo = auth_init();
     $key = auth_login_identity($username);
     $now = time();
-    $stmt = $pdo->prepare('SELECT attempts, window_started_at FROM auth_login_attempts WHERE identity_hash = ?');
-    $stmt->execute([$key]);
-    $row = $stmt->fetch();
-    $attempts = !$row || (int)$row['window_started_at'] < $now - 900 ? 1 : (int)$row['attempts'] + 1;
-    $start = !$row || (int)$row['window_started_at'] < $now - 900 ? $now : (int)$row['window_started_at'];
-    $blockedUntil = $attempts >= 10 ? $now + 900 : 0;
-    $pdo->prepare('INSERT INTO auth_login_attempts (identity_hash, attempts, window_started_at, blocked_until) VALUES (?, ?, ?, ?) ON CONFLICT(identity_hash) DO UPDATE SET attempts = excluded.attempts, window_started_at = excluded.window_started_at, blocked_until = excluded.blocked_until')
-        ->execute([$key, $attempts, $start, $blockedUntil]);
+    // One atomic SQLite statement: concurrent failures must not overwrite
+    // each other's counter. An active block is not extended by late requests.
+    $pdo->prepare('INSERT INTO auth_login_attempts
+        (identity_hash, attempts, window_started_at, blocked_until)
+        VALUES (?, 1, ?, 0)
+        ON CONFLICT(identity_hash) DO UPDATE SET
+            attempts = CASE
+                WHEN blocked_until > excluded.window_started_at THEN attempts
+                WHEN window_started_at <= excluded.window_started_at - 900 THEN 1
+                ELSE attempts + 1 END,
+            window_started_at = CASE
+                WHEN blocked_until > excluded.window_started_at THEN window_started_at
+                WHEN window_started_at <= excluded.window_started_at - 900 THEN excluded.window_started_at
+                ELSE window_started_at END,
+            blocked_until = CASE
+                WHEN blocked_until > excluded.window_started_at THEN blocked_until
+                WHEN window_started_at <= excluded.window_started_at - 900 THEN 0
+                WHEN attempts >= 9 THEN excluded.window_started_at + 900
+                ELSE 0 END')
+        ->execute([$key, $now]);
 }
 
 function auth_clear_login_failures(string $username): void {
