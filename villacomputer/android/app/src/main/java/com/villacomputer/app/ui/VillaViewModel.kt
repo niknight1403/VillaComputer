@@ -50,6 +50,8 @@ data class VillaUiState(
     val pendingSyncItems: List<SyncQueueItem> = emptyList(),
     val dbStats: LocalDbStats = LocalDbStats(false, 0L, 0, 0, 0),
     val bannerMessage: String? = null,
+    val backendCheckMessage: String? = null,
+    val isCheckingBackend: Boolean = false,
     val cascadeTrace: List<String> = emptyList(),
     val cpuHistory: List<Float> = emptyList(),
     val gpuHistory: List<Float> = emptyList(),
@@ -82,6 +84,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     private var pollingJob: Job? = null
     private var workerRefresh: Job? = null
+    private var backendCheckJob: Job? = null
 
     init {
         refreshNow()
@@ -473,16 +476,28 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         }
         repo.saveSettings(next)
         val intervalChanged = next.refreshIntervalSeconds != _uiState.value.settings.refreshIntervalSeconds
-        _uiState.update { it.copy(settings = next) }
+        val changedOrigin = next.baseUrl != _uiState.value.settings.baseUrl
+        if (changedOrigin) backendCheckJob?.cancel()
+        _uiState.update {
+            if (changedOrigin) it.copy(settings = next, backendCheckMessage = null, isCheckingBackend = false)
+            else it.copy(settings = next)
+        }
         if (intervalChanged) restartPollingLoop()
     }
 
-    fun testBackendHealth() {
-        viewModelScope.launch {
-            when (val res = repo.testHealth(_uiState.value.settings.baseUrl)) {
-                is RepoResult.Live -> _uiState.update { it.copy(isOnline = true, bannerMessage = res.message) }
-                is RepoResult.Error -> _uiState.update { it.copy(isOnline = false, bannerMessage = res.message) }
-                is RepoResult.OfflineQueued -> Unit
+    fun testBackendHealth(requestedUrl: String) {
+        val saved = _uiState.value.settings.baseUrl
+        if (requestedUrl != saved || _uiState.value.isCheckingBackend) return
+        _uiState.update { it.copy(isCheckingBackend = true, backendCheckMessage = null) }
+        backendCheckJob = viewModelScope.launch {
+            val message = when (val result = repo.testHealth(saved)) {
+                is RepoResult.Live -> result.message
+                is RepoResult.Error -> result.message
+                is RepoResult.OfflineQueued -> null
+            }
+            _uiState.update {
+                if (it.settings.baseUrl == saved) it.copy(backendCheckMessage = message, isCheckingBackend = false)
+                else it
             }
         }
     }

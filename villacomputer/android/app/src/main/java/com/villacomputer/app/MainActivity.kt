@@ -207,7 +207,7 @@ fun VillaComputerAppRoot(
                     SubModule.SETTINGS -> SettingsScreen(
                         ui = ui,
                         onUpdateSettings = { fn -> vm.updateSettings(fn) },
-                        onTestHealth = { vm.testBackendHealth() },
+                        onTestHealth = vm::testBackendHealth,
                         onFlushSync = { vm.flushSyncQueue() },
                         onLogin = { u, p, code -> vm.login(u, p, code) },
                         onLogout = { vm.logout() },

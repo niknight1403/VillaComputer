@@ -2,6 +2,7 @@ package com.villacomputer.app.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class UserInfo(
@@ -225,6 +226,8 @@ data class HealthResponse(
     @SerialName("php_version") val phpVersion: String = "",
     @SerialName("sqlite_driver") val sqliteDriver: String = "",
     @SerialName("server_time") val serverTime: Long = 0L,
+    @SerialName("schema_version") val schemaVersion: String = "",
+    val capabilities: JsonObject? = null,
 )
 
 @Serializable

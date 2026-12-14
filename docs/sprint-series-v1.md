@@ -46,10 +46,22 @@ und installiert nichts. Es ersetzt keine Signatur und bestätigt weder
 Hosting-Konfiguration noch Live-Betrieb. Dieselbe Prüfung läuft vor dem
 Entpacken in der CI.
 
+Nachweis 003: [PR #20](https://github.com/niknight1403/VillaComputer/pull/20),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49292766840).
+16 Betriebstests und die Offline-Prüfung am integrierten Commit waren grün.
+
+## 004 – Android-Verbindungstest erklärt ältere Serverversionen
+
+Unter Einstellungen zeigt der Verbindungstest, ob das Backend erreichbar ist
+und welches Schnittstellenschema es meldet. Bei Schema 1.1 erscheint ein
+konkreter Hinweis auf das notwendige Update. Die Prüfung sendet keine
+Zugangsdaten. Sie behauptet weder eine erfolgreiche Anmeldung noch verfügbare
+Worker. Alte Ergebnisse verschwinden beim Wechsel der Serveradresse.
+
 ## Nächster Kandidat
 
-004: Verständliche App-Kompatibilitätsanzeige für veraltete Backend-Versionen,
-ohne Zugangsdaten zu übertragen oder den Live-Server zu ändern.
+005: Tests für den öffentlichen Verbindungscheck um ungültige oder abgeschnittene
+HTTP-/JSON-Antworten erweitern und prüfen, dass keine Weiterleitung erfolgt.
 
 Ein grüner Test ersetzt keinen Live-Rollout, kein Backup der Live-Datenbank
 und keine signierte Produktions-APK. Die Hosting-Freigabe bleibt separat.
