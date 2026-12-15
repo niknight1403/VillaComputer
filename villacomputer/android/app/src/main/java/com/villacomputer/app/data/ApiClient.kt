@@ -63,19 +63,21 @@ object ApiClient {
         return this
     }
 
-    suspend fun get(baseUrl: String, route: String, token: String? = null): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
+    suspend fun get(baseUrl: String, route: String, token: String? = null): String =
+        getJsonWithClient(baseUrl, route, token, http)
+
+    internal suspend fun getJsonWithClient(
+        baseUrl: String,
+        route: String,
+        token: String?,
+        client: OkHttpClient,
+    ): String {
+        val request = Request.Builder()
             .url(buildRouteUrl(baseUrl, route))
             .applyAuth(token)
             .get()
             .build()
-        http.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException(extractErrorMessage(resp.code, body))
-            }
-            body
-        }
+        return executeCancellable(client.newCall(request), ::readJson)
     }
 
     suspend fun postJson(
@@ -97,11 +99,13 @@ object ApiClient {
             .applyAuth(token)
             .post(jsonBody.toRequestBody(JSON_MEDIA))
             .build()
-        return executeCancellable(client.newCall(request)) { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw IOException(extractErrorMessage(response.code, body))
-            body
-        }
+        return executeCancellable(client.newCall(request), ::readJson)
+    }
+
+    private fun readJson(response: Response): String {
+        val body = response.body?.string().orEmpty()
+        if (!response.isSuccessful) throw IOException(extractErrorMessage(response.code, body))
+        return body
     }
 
     // Stops the local transport while waiting for headers or body. A server may

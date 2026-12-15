@@ -387,5 +387,16 @@ Der Pfad verwendet bestehende HTTPS-, Header- und Antwortregeln. Lokale
 TLS-Tests prüfen Abbruch und einen normalen POST. Eine bereits serverseitig
 angenommene Änderung wird damit nicht rückgängig gemacht.
 
+Nachweis 028: [PR #51](https://github.com/niknight1403/VillaComputer/pull/51),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49617600898).
+Zehn HTTP-Tests mit lokalen TLS-Prüfungen sowie Android-Offline-Emulator per SHA-256 bestätigt.
+
+## 029 – Abgebrochene Android-GETs nicht im Netz weiterlaufen lassen
+
+Auch Dashboard- und Worker-GETs geben ihre HTTP-Verbindung bei Abbruch
+frei. GET und POST teilen identische Antwort- und Fehlerregeln.
+Lokale Tests prüfen laufende Verbindungen, erfolgreiche Antworten,
+optionale Anmeldedaten im Header und redigierte HTTP-Fehler.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
