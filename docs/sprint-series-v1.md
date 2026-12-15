@@ -317,5 +317,15 @@ Batch noch einen späteren Wiederholungsversuch. Beide Startknöpfe zeigen
 den laufenden Sync. Abbruch gibt die Sperre frei; der Zugang zur Warteschlange
 und die bestehende Sitzungsprüfung bleiben unverändert.
 
+Nachweis 022: [PR #44](https://github.com/niknight1403/VillaComputer/pull/44),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49464792632).
+Coroutine-XML und Emulatorbeleg separat per SHA-256 abgeglichen.
+
+## 023 – Dashboard-Cache bei Sitzungswechsel schützen
+
+Eine verspätete Dashboard-Antwort darf den lokalen Cache nach einem Logout
+oder einer Neuanmeldung nicht überschreiben. Abbruch wird weitergereicht.
+Ein verspäteter Fehler meldet eine neue Sitzung nicht als offline.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

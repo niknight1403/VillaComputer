@@ -29,23 +29,14 @@ class VillaRepository(private val db: VillaLocalDatabase) {
     fun getDbStats(): LocalDbStats = db.getDbStats()
 
     suspend fun ensureSessionAndRefresh(settings: AppSettings): RepoResult<VillaStateResponse> {
-        return try {
-            val token = db.loadToken() ?: return RepoResult.Error("Anmeldung erforderlich.")
-
-            val state = try {
-                ApiClient.fetchState(settings.baseUrl, token)
-            } catch (e: Exception) {
-                if (e.message?.contains("HTTP 401") == true) {
-                    if (token == db.loadToken()) db.clearAuth()
-                    return RepoResult.Error("Sitzung abgelaufen. Bitte erneut anmelden.")
-                }
-                throw e
-            }
-            db.saveSnapshot(state)
-            RepoResult.Live(state)
-        } catch (e: Exception) {
-            RepoResult.Error(e.message ?: "Verbindung zum Backend fehlgeschlagen.")
-        }
+        val token = db.loadToken() ?: return RepoResult.Error("Anmeldung erforderlich.")
+        return refreshInCurrentSession(
+            token = token,
+            currentToken = db::loadToken,
+            fetch = { ApiClient.fetchState(settings.baseUrl, token) },
+            save = { db.saveSnapshot(it) },
+            clear = { db.clearAuth() },
+        )
     }
 
     suspend fun login(settings: AppSettings, username: String, password: String, setupCode: String? = null): RepoResult<UserInfo> {

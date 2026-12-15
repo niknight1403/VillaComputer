@@ -164,7 +164,8 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             if (!silent) _uiState.update { it.copy(isRefreshing = true) }
             val token = repo.loadToken()
             val res = repo.ensureSessionAndRefresh(_uiState.value.settings)
-            if (res is RepoResult.Live && token != repo.loadToken()) {
+            val activeToken = repo.loadToken()
+            if (token != activeToken && (res is RepoResult.Live || activeToken != null)) {
                 _uiState.update { it.copy(isRefreshing = false) }
                 return@launch
             }
