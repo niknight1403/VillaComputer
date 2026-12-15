@@ -8,8 +8,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
+import com.villacomputer.app.data.DiagnosticAvailability
 import com.villacomputer.app.model.WorkerJob
 import com.villacomputer.app.ui.screens.DiagnosticJobRow
+import com.villacomputer.app.ui.screens.WorkerDiagnosticAvailabilityNotice
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,5 +46,19 @@ class WorkerDiagnosticLayoutTest {
         compose.onNodeWithText("Kein lesbares Diagnoseergebnis erhalten.").assertIsDisplayed()
         compose.onNodeWithText(raw).assertDoesNotExist()
         compose.onNodeWithText("internal text").assertDoesNotExist()
+    }
+
+    @Test fun showsWhyADiagnosticWaitsWithoutClaimingExecution() {
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(280.dp)) {
+                    WorkerDiagnosticAvailabilityNotice(DiagnosticAvailability.PAUSED)
+                    WorkerDiagnosticAvailabilityNotice(DiagnosticAvailability.REPORTED_READY)
+                }
+            }
+        }
+        compose.onNodeWithText("Aktuell gemeldete Rechner sind pausiert. Diagnosen warten in der Warteschlange.").assertIsDisplayed()
+        compose.onNodeWithText("Ein Rechner meldet Auftragsannahme. Die Diagnose wartet bis zur Übernahme.").assertIsDisplayed()
+        compose.onNodeWithText("Diagnose läuft").assertDoesNotExist()
     }
 }

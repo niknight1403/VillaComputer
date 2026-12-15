@@ -1,5 +1,6 @@
 package com.villacomputer.app.data
 
+import com.villacomputer.app.model.WorkerHeartbeat
 import com.villacomputer.app.model.WorkerJob
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -42,4 +43,18 @@ internal fun diagnosticQueueId(raw: String): Long {
         "Diagnose wurde nicht bestätigt."
     }
     return id
+}
+
+internal enum class DiagnosticAvailability {
+    NO_AUTHORIZED_WORKER, NO_RECENT_HEARTBEAT, PAUSED, UNKNOWN, REPORTED_READY,
+}
+
+internal fun diagnosticAvailability(workers: List<WorkerHeartbeat>, nowSec: Long): DiagnosticAvailability {
+    val allowed = workers.filter { it.acceptsJobs }
+    if (allowed.isEmpty()) return DiagnosticAvailability.NO_AUTHORIZED_WORKER
+    val current = allowed.filter { it.lastSeen > 0L && nowSec >= it.lastSeen && nowSec - it.lastSeen < 60L }
+    if (current.isEmpty()) return DiagnosticAvailability.NO_RECENT_HEARTBEAT
+    if (current.any { it.paused == false }) return DiagnosticAvailability.REPORTED_READY
+    if (current.all { it.paused == true }) return DiagnosticAvailability.PAUSED
+    return DiagnosticAvailability.UNKNOWN
 }

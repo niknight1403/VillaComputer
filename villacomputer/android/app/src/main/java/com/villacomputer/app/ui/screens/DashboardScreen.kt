@@ -24,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.villacomputer.app.model.ComputeJob
+import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.data.diagnosticAvailability
 import com.villacomputer.app.ui.PrimaryTab
 import com.villacomputer.app.ui.SubModule
 import com.villacomputer.app.ui.VillaUiState
@@ -343,7 +345,6 @@ private fun WorkerPanel(
             else -> {
                 Text("Stand ${formatClockDe(status.serverTime)}", color = vc.mutedText, fontSize = 12.sp)
                 TextButton(onClick = { onAccess(AccessRequest()) }) { Text("Rechner einladen") }
-                if (status.workers.isEmpty()) Text("Noch kein Rechner verbunden. Aufträge bleiben in der Warteschlange.")
                 // Anchor to the server clock. Readings expire even when polling is disabled.
                 val received = ui.workerReceivedMs
                 fun serverNow() = status.serverTime + (SystemClock.elapsedRealtime() - received) / 1000L
@@ -354,6 +355,7 @@ private fun WorkerPanel(
                     } while (value < status.serverTime + 60L)
                 }
                 val now = maxOf(clock.value, serverNow())
+                WorkerDiagnosticAvailabilityNotice(diagnosticAvailability(status.workers, now))
                 status.workers.forEach { node ->
                     Spacer(Modifier.height(8.dp))
                     Text(node.worker, fontWeight = FontWeight.SemiBold)
@@ -407,6 +409,24 @@ private fun WorkerPanel(
             }
         }
     }
+}
+
+/** Heartbeat eligibility is not proof that a worker has accepted this job. */
+@Composable
+internal fun WorkerDiagnosticAvailabilityNotice(availability: DiagnosticAvailability) {
+    val message = when (availability) {
+        DiagnosticAvailability.NO_AUTHORIZED_WORKER ->
+            "Kein berechtigter Rechner verbunden. Diagnosen warten in der Warteschlange."
+        DiagnosticAvailability.NO_RECENT_HEARTBEAT ->
+            "Keine aktuelle Rechner-Meldung. Diagnosen können in der Warteschlange bleiben."
+        DiagnosticAvailability.PAUSED ->
+            "Aktuell gemeldete Rechner sind pausiert. Diagnosen warten in der Warteschlange."
+        DiagnosticAvailability.UNKNOWN ->
+            "Auftragsannahme nicht bestätigt. Diagnosen können in der Warteschlange bleiben."
+        DiagnosticAvailability.REPORTED_READY ->
+            "Ein Rechner meldet Auftragsannahme. Die Diagnose wartet bis zur Übernahme."
+    }
+    Text(message, fontSize = 12.sp)
 }
 
 @Composable

@@ -398,5 +398,17 @@ frei. GET und POST teilen identische Antwort- und Fehlerregeln.
 Lokale Tests prüfen laufende Verbindungen, erfolgreiche Antworten,
 optionale Anmeldedaten im Header und redigierte HTTP-Fehler.
 
+Nachweis 029: [PR #52](https://github.com/niknight1403/VillaComputer/pull/52),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49642095687).
+Zwölf HTTP-Tests und laufender Offline-Emulator per unabhängigen SHA-256-Checks belegt.
+
+## 030 – Erklären, warum eine Rechnerdiagnose warten kann
+
+Die Android-Anzeige unterscheidet fehlende Berechtigung, veraltete
+Meldungen, pausierte oder nicht bestätigte Auftragsannahme von einem
+aktuell gemeldeten bereitstehenden Rechner. Eine Meldung bedeutet noch
+nicht, dass ein Auftrag übernommen wurde. Das manuelle Einreihen bleibt
+bewusst möglich; es wird kein Live-Auftrag für diese Prüfung ausgelöst.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
