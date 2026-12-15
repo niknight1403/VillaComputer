@@ -199,6 +199,61 @@ class BackendHealthHttpTest {
         }
     }
 
+    @Test fun activeDashboardGetCancellationCancelsTheNetworkCall() {
+        localTlsServer { server, tls ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val networkEnded = CountDownLatch(1)
+            val client = ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.sslSocketFactory(), tls.trustManager)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .eventListener(object : EventListener() {
+                    override fun callFailed(call: Call, ioe: IOException) {
+                        if (call.isCanceled()) networkEnded.countDown()
+                    }
+                }).build()
+            runBlocking {
+                val job = launch {
+                    ApiClient.getJsonWithClient("https://127.0.0.1:${server.port}/",
+                        "/api/v1/state", "synthetic-token", client)
+                }
+                val request = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }
+                assertEquals("GET", requireNotNull(request).method)
+                withTimeout(5_000) { job.cancelAndJoin() }
+                assertTrue(job.isCancelled)
+                assertTrue("The underlying Dashboard GET must be cancelled",
+                    withContext(Dispatchers.IO) { networkEnded.await(5, TimeUnit.SECONDS) })
+            }
+        }
+    }
+
+    @Test fun uncancelledDashboardGetPreservesHeadersAndSafeHttpErrors() {
+        localTlsServer { server, tls ->
+            val base = "https://127.0.0.1:${server.port}/"
+            val client = ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.sslSocketFactory(), tls.trustManager).build()
+            server.enqueue(MockResponse().setBody("""{"ok":true}"""))
+            server.enqueue(MockResponse().setResponseCode(503).setBody("""{"error":"Bearer pretend-value"}"""))
+            runBlocking {
+                assertEquals("""{"ok":true}""", withTimeout(5_000) {
+                    ApiClient.getJsonWithClient(base, "/api/v1/state", "synthetic-token", client)
+                })
+            }
+            val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("GET", request.method)
+            assertEquals("/api.php?route=%2Fapi%2Fv1%2Fstate", request.path)
+            assertEquals("Bearer synthetic-token", request.getHeader("Authorization"))
+            assertEquals("application/json", request.getHeader("Accept"))
+            val failure = assertThrows(IOException::class.java) {
+                runBlocking {
+                    withTimeout(5_000) { ApiClient.getJsonWithClient(base, "/api/v1/state", null, client) }
+                }
+            }
+            assertTrue(failure.message.orEmpty().startsWith("HTTP 503:"))
+            assertFalse(failure.message.orEmpty().contains("pretend-value"))
+            assertNull(requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)).getHeader("Authorization"))
+        }
+    }
+
     private fun send(socket: Socket, status: String, extraHeader: String = "") {
         socket.soTimeout = 3000
         val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
