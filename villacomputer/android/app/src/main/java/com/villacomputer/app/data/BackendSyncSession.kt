@@ -62,3 +62,29 @@ internal suspend fun <State> refreshInCurrentSession(
     save(state)
     return RepoResult.Live(state)
 }
+
+/** A login result may only change auth for the origin and session that initiated it. */
+internal suspend fun <Reply, Result> loginInCurrentContext(
+    origin: String,
+    initialToken: String?,
+    currentOrigin: () -> String,
+    currentToken: () -> String?,
+    request: suspend () -> Reply,
+    apply: (Reply) -> RepoResult<Result>,
+): RepoResult<Result> {
+    fun isCurrent() = currentOrigin() == origin && currentToken() == initialToken
+    fun stale() = RepoResult.Error("Server oder Sitzung hat sich geändert. Bitte erneut anmelden.")
+    if (!isCurrent()) return stale()
+    val reply = try {
+        request()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return stale()
+        return RepoResult.Error(error.message ?: "Netzwerkfehler bei Anmeldung.")
+    }
+    currentCoroutineContext().ensureActive()
+    if (!isCurrent()) return stale()
+    return apply(reply)
+}
