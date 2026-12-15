@@ -253,6 +253,13 @@ class VillaLocalDatabase(context: Context) : SQLiteOpenHelper(
         )
     }
 
+    fun markSentMutationFailed(entry: SyncQueueItem, error: String) {
+        writableDatabase.execSQL(
+            "UPDATE sync_queue SET status = 'FAILED', retry_count = retry_count + 1, last_error = ? WHERE id = ? AND client_mutation_id = ?",
+            arrayOf(error.take(200), entry.id, entry.clientMutationId),
+        )
+    }
+
     fun removeMutationsById(mutationIds: List<String>) {
         if (mutationIds.isEmpty()) return
         val placeholders = mutationIds.joinToString(",") { "?" }

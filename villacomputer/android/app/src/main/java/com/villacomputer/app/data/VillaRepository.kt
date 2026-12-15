@@ -79,36 +79,35 @@ class VillaRepository(private val db: VillaLocalDatabase) {
         if (pending.isEmpty()) {
             return ensureSessionAndRefresh(settings)
         }
-        return try {
-            val token = db.loadToken() ?: return RepoResult.Error("Anmeldung erforderlich.")
-            val resp = ApiClient.syncBatch(settings.baseUrl, token, pending)
-            if (resp.ok) {
-                if (token != db.loadToken()) {
-                    return RepoResult.Error("Sitzung hat sich geändert. Lokale Aufträge wurden nicht als erledigt markiert.")
-                }
-                val removed = db.acknowledgeSyncBatch(pending, resp.appliedIds)
-                if (removed == 0) {
-                    return RepoResult.Error("Server hat keinen lokalen Auftrag bestätigt.")
-                }
-                val state = resp.toVillaState()
-                db.saveSnapshot(state)
-                val message = if (removed < pending.size) {
-                    "$removed von ${pending.size} Aufträgen bestätigt. Nicht bestätigte Aufträge bleiben gespeichert."
+        val token = db.loadToken() ?: return RepoResult.Error("Anmeldung erforderlich.")
+        return syncInCurrentSession(
+            token = token,
+            currentToken = db::loadToken,
+            send = { ApiClient.syncBatch(settings.baseUrl, token, pending) },
+            applyReply = { resp ->
+                if (!resp.ok) {
+                    RepoResult.Error("Synchronisierung vom Server abgelehnt.")
                 } else {
-                    "$removed Auftrag/Aufträge bestätigt."
+                    val removed = db.acknowledgeSyncBatch(pending, resp.appliedIds)
+                    if (removed == 0) {
+                        RepoResult.Error("Server hat keinen lokalen Auftrag bestätigt.")
+                    } else {
+                        val state = resp.toVillaState()
+                        db.saveSnapshot(state)
+                        val message = if (removed < pending.size) {
+                            "$removed von ${pending.size} Aufträgen bestätigt. Nicht bestätigte Aufträge bleiben gespeichert."
+                        } else {
+                            "Bestätigte Aufträge: $removed."
+                        }
+                        RepoResult.Live(state, message = message)
+                    }
                 }
-                RepoResult.Live(state, message = message)
-            } else {
-                RepoResult.Error("Synchronisierung vom Server abgelehnt.")
-            }
-        } catch (e: Exception) {
-            if (e.message?.contains("HTTP 401") == true) {
-                db.clearAuth()
-                return RepoResult.Error("Sitzung abgelaufen. Bitte erneut anmelden.")
-            }
-            pending.forEach { db.markMutationFailed(it.clientMutationId, e.message ?: "Netzwerkfehler") }
-            RepoResult.Error(e.message ?: "Synchronisierung fehlgeschlagen.")
-        }
+            },
+            clearSession = db::clearAuth,
+            recordFailure = {
+                pending.forEach { db.markSentMutationFailed(it, "Verbindung beim Synchronisieren fehlgeschlagen.") }
+            },
+        )
     }
 
     suspend fun executeMutation(
