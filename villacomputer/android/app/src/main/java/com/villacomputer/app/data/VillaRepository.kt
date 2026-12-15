@@ -131,25 +131,22 @@ class VillaRepository(private val db: VillaLocalDatabase) {
             }
         }.toString()
 
-        return try {
-            val resp = ApiClient.postMutation(settings.baseUrl, token, endpoint, jsonPayload)
-            val newState = resp.state ?: currentState
-            db.saveSnapshot(newState)
-            RepoResult.Live(newState, message = resp.message, trace = resp.trace)
-        } catch (e: Exception) {
-            val message = e.message ?: "Backend nicht erreichbar."
-            if (message.contains("HTTP 401")) {
-                db.clearAuth()
-                return RepoResult.Error("Sitzung abgelaufen. Bitte erneut anmelden.")
-            }
-            if (Regex("HTTP [45]\\d\\d").containsMatchIn(message)) {
-                return RepoResult.Error(message)
-            }
-            db.enqueueMutation(endpoint, jsonPayload, descriptionDe, mutationId)
-            RepoResult.OfflineQueued(
-                data = currentState,
-                message = "Offline gespeichert: „$descriptionDe“ in der Sync-Warteschlange; noch nicht ausgeführt.",
-            )
-        }
+        return mutationInCurrentSession(
+            isCurrent = { db.loadToken() == token && db.loadSettings().baseUrl == settings.baseUrl },
+            send = { ApiClient.postMutation(settings.baseUrl, token, endpoint, jsonPayload) },
+            applyReply = { resp ->
+                val newState = resp.state ?: currentState
+                db.saveSnapshot(newState)
+                RepoResult.Live(newState, message = resp.message, trace = resp.trace)
+            },
+            clearSession = { db.clearAuth() },
+            enqueueOffline = {
+                db.enqueueMutation(endpoint, jsonPayload, descriptionDe, mutationId)
+                RepoResult.OfflineQueued(
+                    data = currentState,
+                    message = "Offline gespeichert: „$descriptionDe“ in der Sync-Warteschlange; noch nicht ausgeführt.",
+                )
+            },
+        )
     }
 }

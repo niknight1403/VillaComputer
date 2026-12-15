@@ -2,6 +2,7 @@ package com.villacomputer.app
 
 import com.villacomputer.app.data.RepoResult
 import com.villacomputer.app.data.loginInCurrentContext
+import com.villacomputer.app.data.mutationInCurrentSession
 import com.villacomputer.app.data.refreshInCurrentSession
 import com.villacomputer.app.data.syncInCurrentSession
 import java.io.IOException
@@ -150,5 +151,54 @@ class BackendSyncSessionTest {
             fail("Cancellation must propagate")
         } catch (_: CancellationException) {}
         assertEquals(1, saves)
+    }
+
+    @Test fun staleMutationDoesNotSaveClearOrEnqueue() = runBlocking {
+        for (failure in listOf(null, IOException("HTTP 401: denied"), IOException("offline"))) {
+            var current = true
+            val result = mutationInCurrentSession<String, String>(
+                isCurrent = { current },
+                send = {
+                    current = false
+                    if (failure != null) throw failure
+                    "old"
+                },
+                applyReply = { error("must not save stale snapshot") },
+                clearSession = { error("must not clear new session") },
+                enqueueOffline = { error("must not queue stale mutation") },
+            )
+            assertTrue(result is RepoResult.Error)
+        }
+    }
+
+    @Test fun cancelledMutationDoesNotEnqueue() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                mutationInCurrentSession<String, String>(
+                    isCurrent = { true },
+                    send = { throw CancellationException("stopped") },
+                    applyReply = { error("must not save") },
+                    clearSession = { error("must not clear") },
+                    enqueueOffline = { error("must not queue") },
+                )
+            }
+        }
+    }
+
+    @Test fun currentMutationPreservesSuccessAuthAndOfflineOutcomes() = runBlocking {
+        val calls = mutableListOf<String>()
+        suspend fun run(failure: Exception?) = mutationInCurrentSession(
+            isCurrent = { true },
+            send = { if (failure != null) throw failure else "state" },
+            applyReply = { calls.add("saved"); RepoResult.Live(it) },
+            clearSession = { calls.add("cleared") },
+            enqueueOffline = { calls.add("queued"); RepoResult.OfflineQueued("state", "offline") },
+        )
+        assertTrue(run(null) is RepoResult.Live)
+        assertTrue(run(IOException("HTTP 401: denied")) is RepoResult.Error)
+        assertTrue(run(IOException("timeout")) is RepoResult.OfflineQueued)
+        assertTrue(run(IOException("HTTP 503: unavailable")) is RepoResult.Error)
+        assertTrue(run(IllegalArgumentException("bad response")) is RepoResult.Error)
+        assertEquals(listOf("saved", "cleared", "queued"), calls)
     }
 }
