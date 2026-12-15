@@ -304,5 +304,18 @@ Coroutine-Abbruch wird weitergereicht und zählt nicht als Fehlversuch.
 Bei Netzwerkfehlern werden nur noch identische Zeilen aus dem ursprünglichen
 Batch markiert. Kein Produktivsync wird aktiviert.
 
+Nachweis 021: [PR #43](https://github.com/niknight1403/VillaComputer/pull/43),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49433072590).
+Zwei unabhängig SHA-256-geprüfte Artefakte belegen vier Sitzungsregressionen,
+sieben SQLite- und Android-Checks sowie den Offline-Emulatorstart.
+
+## 022 – Manuellen Sync nur einmal gleichzeitig starten
+
+Offline-Leiste und Einstellungen verwenden denselben Sync-Aufruf. Während
+ein manueller Aufruf läuft, startet ein zweiter weder einen weiteren
+Batch noch einen späteren Wiederholungsversuch. Beide Startknöpfe zeigen
+den laufenden Sync. Abbruch gibt die Sperre frei; der Zugang zur Warteschlange
+und die bestehende Sitzungsprüfung bleiben unverändert.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

@@ -22,6 +22,7 @@ internal fun ConnectionActions(
     message: String?,
     onCheck: () -> Unit,
     onSync: () -> Unit,
+    syncing: Boolean = false,
 ) {
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(
@@ -41,10 +42,10 @@ internal fun ConnectionActions(
         )
         Button(
             onClick = onSync,
-            enabled = !checking,
+            enabled = !checking && !syncing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("connection-sync"),
         ) {
-            Text("Jetzt synchronisieren")
+            Text(if (syncing) "Synchronisierung läuft …" else "Jetzt synchronisieren")
         }
     }
 }

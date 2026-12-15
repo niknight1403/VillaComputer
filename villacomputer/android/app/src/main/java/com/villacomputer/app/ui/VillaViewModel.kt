@@ -50,6 +50,7 @@ data class VillaUiState(
     val updatingWorker: String? = null,
     val isOnline: Boolean = false,
     val isRefreshing: Boolean = false,
+    val isSyncingQueue: Boolean = false,
     val lastSyncTimeSec: Long = 0L,
     val pendingSyncItems: List<SyncQueueItem> = emptyList(),
     val dbStats: LocalDbStats = LocalDbStats(false, 0L, 0, 0, 0),
@@ -71,6 +72,7 @@ data class VillaUiState(
 class VillaViewModel(application: Application) : AndroidViewModel(application) {
     private val db = VillaLocalDatabase(application)
     private val repo = VillaRepository(db)
+    private val manualSync = ManualSyncGate()
 
     private val initialSettings = repo.loadSettings()
     private val initialSnapshot = repo.loadCachedState()
@@ -187,18 +189,23 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun flushSyncQueue() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true) }
-            when (val res = repo.flushSyncQueue(_uiState.value.settings)) {
-                is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
-                is RepoResult.Error -> _uiState.update {
-                    it.copy(
-                        isRefreshing = false,
-                        isOnline = false,
-                        pendingSyncItems = repo.loadPendingSync(),
-                        bannerMessage = "Sync fehlgeschlagen: ${res.message}",
-                    )
+            manualSync.runIfIdle {
+                _uiState.update { it.copy(isSyncingQueue = true) }
+                try {
+                    when (val res = repo.flushSyncQueue(_uiState.value.settings)) {
+                        is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
+                        is RepoResult.Error -> _uiState.update {
+                            it.copy(
+                                isOnline = false,
+                                pendingSyncItems = repo.loadPendingSync(),
+                                bannerMessage = "Sync fehlgeschlagen: ${res.message}",
+                            )
+                        }
+                        is RepoResult.OfflineQueued -> Unit
+                    }
+                } finally {
+                    _uiState.update { it.copy(isSyncingQueue = false) }
                 }
-                is RepoResult.OfflineQueued -> Unit
             }
         }
     }

@@ -170,6 +170,7 @@ fun VillaComputerAppRoot(
             OfflineSyncBanner(
                 isOnline = ui.isOnline,
                 pendingCount = ui.pendingSyncItems.size,
+                syncing = ui.isSyncingQueue,
                 onSyncClick = { vm.flushSyncQueue() },
             )
 

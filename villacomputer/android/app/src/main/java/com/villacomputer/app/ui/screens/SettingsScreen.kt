@@ -231,6 +231,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 ConnectionActions(
                     checking = ui.isCheckingBackend,
+                    syncing = ui.isSyncingQueue,
                     message = ui.backendCheckMessage.takeIf { apiUrlInput.trim() == settings.baseUrl },
                     onCheck = { submitConnection(onTestHealth) },
                     onSync = { submitConnection { onFlushSync() } },

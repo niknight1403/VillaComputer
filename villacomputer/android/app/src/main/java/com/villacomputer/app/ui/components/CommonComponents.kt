@@ -248,6 +248,7 @@ fun SparklineChart(
 fun OfflineSyncBanner(
     isOnline: Boolean,
     pendingCount: Int,
+    syncing: Boolean,
     onSyncClick: () -> Unit,
 ) {
     val vc = LocalVillaColors.current
@@ -293,9 +294,10 @@ fun OfflineSyncBanner(
             }
             TextButton(
                 onClick = onSyncClick,
+                enabled = !syncing,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
-                Text("Sync", color = bannerColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(if (syncing) "Sync läuft" else "Sync", color = bannerColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
     }
