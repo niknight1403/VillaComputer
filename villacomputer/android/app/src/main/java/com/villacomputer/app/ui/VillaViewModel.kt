@@ -73,6 +73,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     private val db = VillaLocalDatabase(application)
     private val repo = VillaRepository(db)
     private val manualSync = ManualSyncGate()
+    private val dashboardRefresh = DashboardRefreshGate()
 
     private val initialSettings = repo.loadSettings()
     private val initialSnapshot = repo.loadCachedState()
@@ -154,27 +155,29 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
         pollingJob = viewModelScope.launch {
             while (isActive) {
                 delay(intervalSec * 1000L)
-                refreshNow(silent = true)
+                refreshDashboard(silent = true)
             }
         }
     }
 
     fun refreshNow(silent: Boolean = false) {
-        viewModelScope.launch {
-            if (!silent) _uiState.update { it.copy(isRefreshing = true) }
-            val token = repo.loadToken()
-            val res = repo.ensureSessionAndRefresh(_uiState.value.settings)
-            val activeToken = repo.loadToken()
-            if (token != activeToken && (res is RepoResult.Live || activeToken != null)) {
-                _uiState.update { it.copy(isRefreshing = false) }
-                return@launch
-            }
-            when (res) {
-                is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
-                is RepoResult.Error -> {
-                    _uiState.update {
+        viewModelScope.launch { refreshDashboard(silent) }
+    }
+
+    private suspend fun refreshDashboard(silent: Boolean) {
+        val token = repo.loadToken()
+        dashboardRefresh.runIfIdleFor(token) { isCurrent ->
+            _uiState.update { it.copy(isRefreshing = !silent) }
+            try {
+                val res = repo.ensureSessionAndRefresh(_uiState.value.settings)
+                val activeToken = repo.loadToken()
+                if (!isCurrent() || (token != activeToken && (res is RepoResult.Live || activeToken != null))) {
+                    return@runIfIdleFor
+                }
+                when (res) {
+                    is RepoResult.Live -> applyNewState(res.data, isOnline = true, message = res.message)
+                    is RepoResult.Error -> _uiState.update {
                         it.copy(
-                            isRefreshing = false,
                             isOnline = false,
                             user = repo.loadUser(),
                             pendingSyncItems = repo.loadPendingSync(),
@@ -182,8 +185,10 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
                             bannerMessage = if (silent) it.bannerMessage else "Offline-Modus (SQLite-Cache): ${res.message}",
                         )
                     }
+                    is RepoResult.OfflineQueued -> Unit
                 }
-                is RepoResult.OfflineQueued -> Unit
+            } finally {
+                if (isCurrent()) _uiState.update { it.copy(isRefreshing = false) }
             }
         }
     }

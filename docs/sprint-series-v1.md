@@ -327,5 +327,16 @@ Eine verspätete Dashboard-Antwort darf den lokalen Cache nach einem Logout
 oder einer Neuanmeldung nicht überschreiben. Abbruch wird weitergereicht.
 Ein verspäteter Fehler meldet eine neue Sitzung nicht als offline.
 
+Nachweis 023: [PR #45](https://github.com/niknight1403/VillaComputer/pull/45),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49481144058).
+Android-XML und Emulatorbeleg unabhängig per SHA-256 abgeglichen.
+
+## 024 – Dashboard-Anfragen derselben Sitzung zusammenhalten
+
+Automatischer und manueller Abruf starten für dieselbe Sitzung nicht parallel.
+Ein neuer Login kann sofort abrufen, ohne auf eine alte Antwort zu warten.
+Das Ende einer alten Anfrage setzt weder den neuen Refresh-Zustand noch dessen
+Sperre zurück. Beim Ausschalten der Abfrage wird der laufende Poll abgebrochen.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
