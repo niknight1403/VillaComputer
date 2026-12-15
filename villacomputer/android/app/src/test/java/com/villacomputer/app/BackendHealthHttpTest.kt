@@ -11,6 +11,21 @@ import java.net.SocketTimeoutException
 import java.net.Proxy
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -82,6 +97,57 @@ class BackendHealthHttpTest {
             val message = connectionFailureMessage(error)
             assertTrue(message.contains(hint))
             assertFalse(message.contains("private details"))
+        }
+    }
+
+    private fun localTlsServer(block: (MockWebServer, HandshakeCertificates) -> Unit) {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val cert = HeldCertificate.Builder().addSubjectAlternativeName("127.0.0.1").build()
+        val serverTls = HandshakeCertificates.Builder().heldCertificate(cert).build()
+        val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(cert.certificate).build()
+        MockWebServer().use { server ->
+            server.useHttps(serverTls.sslSocketFactory(), false)
+            server.start(loopback, 0)
+            block(server, clientTls)
+        }
+    }
+
+    @Test fun activeHealthCancellationCancelsTheNetworkCall() {
+        localTlsServer { server, tls ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val networkEnded = CountDownLatch(1)
+            val client = ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.sslSocketFactory(), tls.trustManager)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .eventListener(object : EventListener() {
+                    override fun callFailed(call: Call, ioe: IOException) {
+                        if (call.isCanceled()) networkEnded.countDown()
+                    }
+                }).build()
+            runBlocking {
+                val job = launch { ApiClient.checkHealth("https://127.0.0.1:${server.port}/", client) }
+                assertNotNull(withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) })
+                withTimeout(5_000) { job.cancelAndJoin() }
+                assertTrue(job.isCancelled)
+                assertTrue("The underlying HTTP call must be cancelled",
+                    withContext(Dispatchers.IO) { networkEnded.await(5, TimeUnit.SECONDS) })
+            }
+        }
+    }
+
+    @Test fun uncancelledHealthParsesJsonWithoutSendingCredentials() {
+        localTlsServer { server, tls ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(healthy))
+            val client = ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.sslSocketFactory(), tls.trustManager).build()
+            runBlocking {
+                assertEquals("1.3", withTimeout(5_000) {
+                    ApiClient.checkHealth("https://127.0.0.1:${server.port}/", client)
+                }.schemaVersion)
+            }
+            val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("GET", request.method)
+            assertNull(request.getHeader("Authorization"))
         }
     }
 

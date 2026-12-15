@@ -338,5 +338,17 @@ Ein neuer Login kann sofort abrufen, ohne auf eine alte Antwort zu warten.
 Das Ende einer alten Anfrage setzt weder den neuen Refresh-Zustand noch dessen
 Sperre zurück. Beim Ausschalten der Abfrage wird der laufende Poll abgebrochen.
 
+Nachweis 024: [PR #46](https://github.com/niknight1403/VillaComputer/pull/46),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49499523495).
+Fünf Regressionstests und Offline-Emulator separat per SHA-256 abgeglichen.
+
+## 025 – Einen abgebrochenen Verbindungstest wirklich stoppen
+
+Ein abgebrochener Android-Verbindungstest beendet nun auch die laufende
+HTTP-Anfrage, statt auf eine hängende Serverantwort zu warten. Die bisherige
+HTTPS-, Redirect- und Größenprüfung bleibt erhalten. Lokale TLS-Regressionen
+prüfen einen wartenden Request und einen erfolgreichen Request ohne
+Anmeldedaten. Kein Produktionsserver wird kontaktiert.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

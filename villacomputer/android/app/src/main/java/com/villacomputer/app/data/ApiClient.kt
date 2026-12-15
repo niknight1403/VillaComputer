@@ -9,7 +9,13 @@ import com.villacomputer.app.model.SyncQueueItem
 import com.villacomputer.app.model.SyncResponse
 import com.villacomputer.app.model.VillaStateResponse
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -105,8 +111,25 @@ object ApiClient {
     }
 
     internal suspend fun checkHealth(baseUrl: String, client: OkHttpClient): HealthResponse =
-        withContext(Dispatchers.IO) {
-            client.newCall(healthRequest(baseUrl)).execute().use(::readBackendHealth)
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(healthRequest(baseUrl))
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    // Decode while still owning the call, so cancelling also interrupts a stalled body.
+                    val health = try {
+                        response.use(::readBackendHealth)
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(e)
+                        return
+                    }
+                    continuation.resume(health)
+                }
+            })
         }
 
     suspend fun authLogin(
