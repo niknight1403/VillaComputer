@@ -1,6 +1,7 @@
 package com.villacomputer.app
 
 import com.villacomputer.app.data.RepoResult
+import com.villacomputer.app.data.refreshInCurrentSession
 import com.villacomputer.app.data.syncInCurrentSession
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -69,5 +70,41 @@ class BackendSyncSessionTest {
         assertTrue(state.run { throw IOException("HTTP 401: denied") } is RepoResult.Error)
         assertEquals(1, state.cleared)
         assertEquals(1, state.applied)
+    }
+
+    @Test fun oldDashboardRefreshDoesNotReplaceNewSessionCache() = runBlocking {
+        var current: String? = "old-session"
+        var cache = "existing snapshot"
+        val result = refreshInCurrentSession("old-session", { current }, {
+            current = "new-session"
+            "stale snapshot"
+        }, { cache = it }, { error("must not clear session") })
+        assertTrue(result is RepoResult.Error)
+        assertEquals("new-session", current)
+        assertEquals("existing snapshot", cache)
+    }
+
+    @Test fun cancelledDashboardRefreshNeverWritesSnapshotOrClearsSession() {
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                refreshInCurrentSession<String>("same", { "same" }, { throw CancellationException() },
+                    { error("must not save") }, { error("must not clear session") })
+            }
+        }
+    }
+
+    @Test fun currentDashboardRefreshPersistsAndLateUnauthorizedDoesNotClearNewLogin() = runBlocking {
+        var current: String? = "old-session"
+        var cache = ""
+        val live = refreshInCurrentSession("old-session", { current }, { "live snapshot" },
+            { cache = it }, { error("must not clear session") })
+        assertEquals(RepoResult.Live("live snapshot"), live)
+        val late = refreshInCurrentSession<String>("old-session", { current }, {
+            current = "new-session"
+            throw IOException("HTTP 401: denied")
+        }, { cache = it }, { error("must not clear session") })
+        assertTrue(late is RepoResult.Error)
+        assertEquals("new-session", current)
+        assertEquals("live snapshot", cache)
     }
 }

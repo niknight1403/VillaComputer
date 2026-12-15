@@ -34,3 +34,31 @@ internal suspend fun <Reply, Result> syncInCurrentSession(
 
 private fun staleSyncSession() =
     RepoResult.Error("Sitzung hat sich geändert. Lokale Aufträge wurden nicht als erledigt markiert.")
+
+/** Never persist an old dashboard response after logout or a new login. */
+internal suspend fun <State> refreshInCurrentSession(
+    token: String,
+    currentToken: () -> String?,
+    fetch: suspend () -> State,
+    save: (State) -> Unit,
+    clear: () -> Unit,
+): RepoResult<State> {
+    fun stale() = RepoResult.Error("Sitzung hat sich geändert. Ansicht wurde nicht überschrieben.")
+    val state = try {
+        fetch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (token != currentToken()) return stale()
+        if (error is java.io.IOException && error.message?.startsWith("HTTP 401:") == true) {
+            clear()
+            return RepoResult.Error("Sitzung abgelaufen. Bitte erneut anmelden.")
+        }
+        return RepoResult.Error("Verbindung zum Backend fehlgeschlagen.")
+    }
+    currentCoroutineContext().ensureActive()
+    if (token != currentToken()) return stale()
+    save(state)
+    return RepoResult.Live(state)
+}
