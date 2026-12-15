@@ -376,5 +376,16 @@ abgebrochene Anfrage erzeugt keinen Offline-Auftrag. Tatsächliche
 Netzwerkfehler der noch aktiven Sitzung nutzen weiter die Warteschlange.
 Die Regressionstests verwenden synthetische Antworten.
 
+Nachweis 027: [PR #50](https://github.com/niknight1403/VillaComputer/pull/50),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49592107282).
+Dreizehn Sitzungstests und Offline-Emulator per unabhängigen SHA-256-Checks belegt.
+
+## 028 – Abgebrochene Android-POSTs auch im Transport beenden
+
+Beim Abbruch der Android-Coroutine wird der zugehörige OkHttp-Aufruf beendet.
+Der Pfad verwendet bestehende HTTPS-, Header- und Antwortregeln. Lokale
+TLS-Tests prüfen Abbruch und einen normalen POST. Eine bereits serverseitig
+angenommene Änderung wird damit nicht rückgängig gemacht.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

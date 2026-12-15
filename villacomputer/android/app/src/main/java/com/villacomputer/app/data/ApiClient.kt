@@ -83,20 +83,48 @@ object ApiClient {
         route: String,
         jsonBody: String,
         token: String? = null,
-    ): String = withContext(Dispatchers.IO) {
-        val req = Request.Builder()
+    ): String = postJsonWithClient(baseUrl, route, jsonBody, token, http)
+
+    internal suspend fun postJsonWithClient(
+        baseUrl: String,
+        route: String,
+        jsonBody: String,
+        token: String?,
+        client: OkHttpClient,
+    ): String {
+        val request = Request.Builder()
             .url(buildRouteUrl(baseUrl, route))
             .applyAuth(token)
             .post(jsonBody.toRequestBody(JSON_MEDIA))
             .build()
-        http.newCall(req).execute().use { resp ->
-            val body = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IOException(extractErrorMessage(resp.code, body))
-            }
+        return executeCancellable(client.newCall(request)) { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException(extractErrorMessage(response.code, body))
             body
         }
     }
+
+    // Stops the local transport while waiting for headers or body. A server may
+    // already have acted on an accepted request; cancellation is not a rollback.
+    private suspend fun <T> executeCancellable(call: Call, decode: (Response) -> T): T =
+        suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use(decode)
+                    } catch (e: Exception) {
+                        continuation.resumeWithException(e)
+                        return
+                    }
+                    continuation.resume(result)
+                }
+            })
+        }
 
     private fun extractErrorMessage(code: Int, body: String): String {
         val parsed = runCatching { json.decodeFromString<MutationResponse>(body) }.getOrNull()
@@ -111,26 +139,7 @@ object ApiClient {
     }
 
     internal suspend fun checkHealth(baseUrl: String, client: OkHttpClient): HealthResponse =
-        suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(healthRequest(baseUrl))
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(e)
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    // Decode while still owning the call, so cancelling also interrupts a stalled body.
-                    val health = try {
-                        response.use(::readBackendHealth)
-                    } catch (e: Exception) {
-                        continuation.resumeWithException(e)
-                        return
-                    }
-                    continuation.resume(health)
-                }
-            })
-        }
+        executeCancellable(client.newCall(healthRequest(baseUrl)), ::readBackendHealth)
 
     suspend fun authLogin(
         baseUrl: String,

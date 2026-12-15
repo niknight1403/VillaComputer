@@ -151,6 +151,54 @@ class BackendHealthHttpTest {
         }
     }
 
+    @Test fun activeJsonPostCancellationCancelsTheNetworkCall() {
+        localTlsServer { server, tls ->
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val networkEnded = CountDownLatch(1)
+            val client = ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.sslSocketFactory(), tls.trustManager)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .eventListener(object : EventListener() {
+                    override fun callFailed(call: Call, ioe: IOException) {
+                        if (call.isCanceled()) networkEnded.countDown()
+                    }
+                }).build()
+            runBlocking {
+                val job = launch {
+                    ApiClient.postJsonWithClient("https://127.0.0.1:${server.port}/",
+                        "/api/v1/tasks", """{"fixture":"local"}""", "synthetic-token", client)
+                }
+                val request = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }
+                assertEquals("POST", requireNotNull(request).method)
+                withTimeout(5_000) { job.cancelAndJoin() }
+                assertTrue(job.isCancelled)
+                assertTrue("The underlying POST call must be cancelled",
+                    withContext(Dispatchers.IO) { networkEnded.await(5, TimeUnit.SECONDS) })
+            }
+        }
+    }
+
+    @Test fun uncancelledJsonPostPreservesRequestAndResponse() {
+        localTlsServer { server, tls ->
+            server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"ok":true}"""))
+            val body = """{"fixture":"local"}"""
+            val client = ApiClient.http.newBuilder().proxy(Proxy.NO_PROXY)
+                .sslSocketFactory(tls.sslSocketFactory(), tls.trustManager).build()
+            runBlocking {
+                assertEquals("""{"ok":true}""", withTimeout(5_000) {
+                    ApiClient.postJsonWithClient("https://127.0.0.1:${server.port}/",
+                        "/api/v1/tasks", body, "synthetic-token", client)
+                })
+            }
+            val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("POST", request.method)
+            assertEquals("/api.php?route=%2Fapi%2Fv1%2Ftasks", request.path)
+            assertEquals("Bearer synthetic-token", request.getHeader("Authorization"))
+            assertTrue(request.getHeader("Content-Type").orEmpty().startsWith("application/json"))
+            assertEquals(body, request.body.readUtf8())
+        }
+    }
+
     private fun send(socket: Socket, status: String, extraHeader: String = "") {
         socket.soTimeout = 3000
         val input = socket.getInputStream().bufferedReader(Charsets.US_ASCII)
