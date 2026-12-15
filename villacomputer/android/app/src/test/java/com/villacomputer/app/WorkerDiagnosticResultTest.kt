@@ -1,7 +1,10 @@
 package com.villacomputer.app
 
+import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.data.diagnosticAvailability
 import com.villacomputer.app.data.diagnosticQueueId
 import com.villacomputer.app.data.diagnosticReading
+import com.villacomputer.app.model.WorkerHeartbeat
 import com.villacomputer.app.model.WorkerJob
 import org.junit.Assert.*
 import org.junit.Test
@@ -44,5 +47,26 @@ class WorkerDiagnosticResultTest {
         assertEquals(0L, reading.memoryMb)
         assertNull(reading.cpuPct)
         assertNull(reading.availableMb)
+    }
+
+    @Test fun distinguishesNoAuthorizedWorkerFromStaleOrFutureHeartbeats() {
+        val revoked = WorkerHeartbeat("revoked", lastSeen = 1_000L, access = "revoked", paused = false)
+        val invited = WorkerHeartbeat("invited", lastSeen = 1_000L, access = "invited", paused = false)
+        assertEquals(DiagnosticAvailability.NO_AUTHORIZED_WORKER, diagnosticAvailability(emptyList(), 1_000L))
+        assertEquals(DiagnosticAvailability.NO_AUTHORIZED_WORKER, diagnosticAvailability(listOf(revoked, invited), 1_000L))
+        val active = WorkerHeartbeat("worker", lastSeen = 940L, access = "individual", paused = false)
+        assertEquals(DiagnosticAvailability.NO_RECENT_HEARTBEAT,
+            diagnosticAvailability(listOf(active, active.copy(lastSeen = 1_001L), revoked), 1_000L))
+        assertEquals(DiagnosticAvailability.REPORTED_READY,
+            diagnosticAvailability(listOf(active.copy(lastSeen = 941L)), 1_000L))
+    }
+
+    @Test fun distinguishesPausedAndUnconfirmedFromReportedIntake() {
+        val paused = WorkerHeartbeat("paused", lastSeen = 1_000L, access = "shared", paused = true)
+        val unknown = WorkerHeartbeat("unknown", lastSeen = 1_000L, access = "individual", paused = null)
+        assertEquals(DiagnosticAvailability.PAUSED, diagnosticAvailability(listOf(paused), 1_000L))
+        assertEquals(DiagnosticAvailability.UNKNOWN, diagnosticAvailability(listOf(paused, unknown), 1_000L))
+        assertEquals(DiagnosticAvailability.REPORTED_READY,
+            diagnosticAvailability(listOf(paused, unknown.copy(paused = false)), 1_000L))
     }
 }
