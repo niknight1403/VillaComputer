@@ -363,5 +363,18 @@ oder über einer inzwischen neu gespeicherten Sitzung landen. Während eine
 Anmeldung läuft, startet die App keine zweite und übernimmt keinen
 Serverwechsel. Tests verwenden synthetische Antworten statt eines Kontos.
 
+Nachweis 026: [PR #49](https://github.com/niknight1403/VillaComputer/pull/49),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49565663512).
+Zehn Android-Sitzungstests und frischer Offline-Emulator anhand zweier
+unabhängig SHA-256-geprüfter ZIPs belegt; keine Live-Anmeldung.
+
+## 027 – Abgebrochene und veraltete Aufträge nicht lokal übernehmen
+
+Späte Antworten eines nicht mehr aktuellen Servers oder einer beendeten
+Sitzung ändern weder den lokalen Stand noch die neue Anmeldung. Eine
+abgebrochene Anfrage erzeugt keinen Offline-Auftrag. Tatsächliche
+Netzwerkfehler der noch aktiven Sitzung nutzen weiter die Warteschlange.
+Die Regressionstests verwenden synthetische Antworten.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

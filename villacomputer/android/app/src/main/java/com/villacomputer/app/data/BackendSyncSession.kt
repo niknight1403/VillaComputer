@@ -88,3 +88,34 @@ internal suspend fun <Reply, Result> loginInCurrentContext(
     if (!isCurrent()) return stale()
     return apply(reply)
 }
+
+/** Distinguish cancellation and stale responses from an actual offline mutation. */
+internal suspend fun <Reply, Result> mutationInCurrentSession(
+    isCurrent: () -> Boolean,
+    send: suspend () -> Reply,
+    applyReply: (Reply) -> RepoResult<Result>,
+    clearSession: () -> Unit,
+    enqueueOffline: () -> RepoResult<Result>,
+): RepoResult<Result> {
+    fun stale() = RepoResult.Error("Sitzung hat sich geändert. Auftrag wurde nicht lokal gespeichert.")
+    if (!isCurrent()) return stale()
+    val reply = try {
+        send()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        currentCoroutineContext().ensureActive()
+        if (!isCurrent()) return stale()
+        val message = error.message ?: "Backend nicht erreichbar."
+        if (error is java.io.IOException && message.startsWith("HTTP 401:")) {
+            clearSession()
+            return RepoResult.Error("Sitzung abgelaufen. Bitte erneut anmelden.")
+        }
+        if (Regex("HTTP [45]\\d\\d").containsMatchIn(message)) return RepoResult.Error(message)
+        if (error !is java.io.IOException) return RepoResult.Error("Ungültige Backend-Antwort.")
+        return enqueueOffline()
+    }
+    currentCoroutineContext().ensureActive()
+    if (!isCurrent()) return stale()
+    return applyReply(reply)
+}
