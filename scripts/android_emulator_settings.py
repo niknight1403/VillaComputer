@@ -82,17 +82,27 @@ def screenshot(out, name):
     (out / f"{name}.png").write_bytes(png)
 
 
+def replace_address(field, original):
+    # Ctrl+A was timing/IME dependent in the emulator: insertions could land
+    # inside the existing URL. Move to the end and delete the known ASCII
+    # value explicitly, then let the caller verify the exact replacement.
+    if not original.startswith("https://") or not original.isascii() or not 1 <= len(original) <= 512:
+        raise RuntimeError("Missing or unusable initial HTTPS configuration")
+    tap(field)
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END")
+    adb("shell", "input", "keyevent", *(["KEYCODE_DEL"] * len(original)))
+    adb("shell", "input", "text", INVALID)
+
+
 def main(out):
     open_settings(out, "settings")
     field = find_scrolling(out, "address-before", "resource-id", "backend-address")
     original = field.get("text", "")
-    if not original.startswith("https://"):
-        raise RuntimeError("Missing initial HTTPS configuration")
-    tap(field)
-    adb("shell", "input", "keycombination", "113", "29")
-    adb("shell", "input", "text", INVALID)
-    # Check that the input really replaced the old value before touching Save.
-    wait_until(out, "address-edited", "text", INVALID)
+    replace_address(field, original)
+    # Only the actual editable field can prove replacement before touching Save.
+    edited = wait_until(out, "address-edited", "text", INVALID)
+    if edited.get("resource-id") != "backend-address":
+        raise RuntimeError("The Android input did not replace the field with the exact offline test address")
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     tap(find_scrolling(out, "address-save", "resource-id", "connection-check"))
     # The field and button are adjacent; use one short reverse scroll if the
