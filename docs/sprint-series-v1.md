@@ -350,5 +350,18 @@ HTTPS-, Redirect- und Größenprüfung bleibt erhalten. Lokale TLS-Regressionen
 prüfen einen wartenden Request und einen erfolgreichen Request ohne
 Anmeldedaten. Kein Produktionsserver wird kontaktiert.
 
+Nachweis 025: [PR #47](https://github.com/niknight1403/VillaComputer/pull/47),
+[Emulator-Korrektur #48](https://github.com/niknight1403/VillaComputer/pull/48),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49542070695).
+Zwei unabhängig gehashte ZIPs bestätigen acht HTTP-Tests und den realen
+Offline-Emulator einschließlich Ablehnung der HTTP-Adresse nach Eingabe.
+
+## 026 – Anmeldung an Server und Sitzung binden
+
+Eine verspätete Anmeldeantwort darf nicht als Sitzung eines anderen Servers
+oder über einer inzwischen neu gespeicherten Sitzung landen. Während eine
+Anmeldung läuft, startet die App keine zweite und übernimmt keinen
+Serverwechsel. Tests verwenden synthetische Antworten statt eines Kontos.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

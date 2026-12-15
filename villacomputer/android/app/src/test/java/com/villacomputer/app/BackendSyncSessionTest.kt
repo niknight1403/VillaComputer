@@ -1,6 +1,7 @@
 package com.villacomputer.app
 
 import com.villacomputer.app.data.RepoResult
+import com.villacomputer.app.data.loginInCurrentContext
 import com.villacomputer.app.data.refreshInCurrentSession
 import com.villacomputer.app.data.syncInCurrentSession
 import java.io.IOException
@@ -106,5 +107,48 @@ class BackendSyncSessionTest {
         assertTrue(late is RepoResult.Error)
         assertEquals("new-session", current)
         assertEquals("live snapshot", cache)
+    }
+
+    @Test fun loginResultFromOldOriginIsNotSaved() = runBlocking {
+        var origin = "https://first.example"
+        var saved: String? = null
+        val result = loginInCurrentContext(
+            origin, null, { origin }, { null },
+            request = { origin = "https://other.example"; "old-origin-token" },
+            apply = { saved = it; RepoResult.Live(it) },
+        )
+        assertTrue(result is RepoResult.Error)
+        assertNull(saved)
+    }
+
+    @Test fun loginResultDoesNotOverwriteASessionThatAppearedDuringRequest() = runBlocking {
+        val origin = "https://first.example"
+        var token: String? = null
+        val result = loginInCurrentContext(
+            origin, null, { origin }, { token },
+            request = { token = "newer-token"; "stale-token" },
+            apply = { token = it; RepoResult.Live(it) },
+        )
+        assertTrue(result is RepoResult.Error)
+        assertEquals("newer-token", token)
+    }
+
+    @Test fun matchingOriginLoginSavesOnceAndCancellationNeverSaves() = runBlocking {
+        val origin = "https://first.example"
+        var saves = 0
+        val result = loginInCurrentContext(
+            origin, null, { origin }, { null },
+            request = { "current-token" }, apply = { saves++; RepoResult.Live(it) },
+        )
+        assertEquals(RepoResult.Live("current-token"), result)
+        try {
+            loginInCurrentContext<String, String>(
+                origin, null, { origin }, { null },
+                request = { throw CancellationException("view closed") },
+                apply = { saves++; RepoResult.Live(it) },
+            )
+            fail("Cancellation must propagate")
+        } catch (_: CancellationException) {}
+        assertEquals(1, saves)
     }
 }

@@ -93,6 +93,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     private var pollingJob: Job? = null
     private var workerRefresh: Job? = null
     private var backendCheckJob: Job? = null
+    private var loginJob: Job? = null
 
     init {
         refreshNow()
@@ -495,6 +496,10 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(bannerMessage = INVALID_BACKEND_ADDRESS) }
             return false
         }
+        if (changedOrigin && loginJob?.isActive == true) {
+            _uiState.update { it.copy(bannerMessage = "Warte, bis die Anmeldung beendet ist, bevor du den Server wechselst.") }
+            return false
+        }
         if (changedOrigin && repo.loadToken() != null) {
             _uiState.update { it.copy(bannerMessage = BACKEND_ADDRESS_CHANGE_REQUIRES_LOGOUT) }
             return false
@@ -527,7 +532,8 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun login(username: String, password: String, setupCode: String? = null) {
-        viewModelScope.launch {
+        if (loginJob?.isActive == true || _uiState.value.isSigningOut) return
+        loginJob = viewModelScope.launch {
             when (val res = repo.login(_uiState.value.settings, username, password, setupCode)) {
                 is RepoResult.Live -> {
                     workerRefresh?.cancel()
@@ -544,7 +550,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun logout() {
-        if (_uiState.value.isSigningOut) return
+        if (_uiState.value.isSigningOut || loginJob?.isActive == true) return
         _uiState.update { it.copy(isSigningOut = true) }
         viewModelScope.launch {
             val result = repo.logout(_uiState.value.settings)
