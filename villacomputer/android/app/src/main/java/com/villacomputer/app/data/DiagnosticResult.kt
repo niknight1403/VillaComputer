@@ -2,6 +2,8 @@ package com.villacomputer.app.data
 
 import com.villacomputer.app.model.WorkerHeartbeat
 import com.villacomputer.app.model.WorkerJob
+import com.villacomputer.app.model.WorkerStatus
+import java.io.IOException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -58,3 +60,28 @@ internal fun diagnosticAvailability(workers: List<WorkerHeartbeat>, nowSec: Long
     if (current.all { it.paused == true }) return DiagnosticAvailability.PAUSED
     return DiagnosticAvailability.UNKNOWN
 }
+
+internal data class WorkerRefreshSnapshot(val status: WorkerStatus?, val receivedMs: Long, val error: String?)
+
+internal fun workerRefreshSnapshot(
+    previousStatus: WorkerStatus?,
+    previousReceivedMs: Long,
+    result: Result<WorkerStatus>,
+    receivedMs: Long,
+): WorkerRefreshSnapshot = result.fold(
+    onSuccess = { WorkerRefreshSnapshot(it, receivedMs, null) },
+    onFailure = { failure ->
+        val httpCode = Regex("^HTTP ([45][0-9]{2}):").find(failure.message.orEmpty())
+            ?.groupValues?.get(1)?.toIntOrNull()
+        val keep = failure is IOException && (httpCode == null || httpCode in 500..599)
+        val message = when {
+            httpCode == 401 || httpCode == 403 -> "Kein Zugriff auf den Worker-Status."
+            failure is IOException -> "Worker-Status konnte nicht aktualisiert werden."
+            else -> "Ungültige Worker-Antwort."
+        }
+        WorkerRefreshSnapshot(previousStatus.takeIf { keep }, if (keep && previousStatus != null) previousReceivedMs else 0L, message)
+    },
+)
+
+internal fun completedDiagnosticHistory(status: WorkerStatus?): List<WorkerJob> =
+    status?.jobs.orEmpty().filter { it.diagnosticReading() != null }.take(5)

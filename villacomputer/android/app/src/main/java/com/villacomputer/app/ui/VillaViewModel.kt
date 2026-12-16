@@ -11,6 +11,7 @@ import com.villacomputer.app.data.parseBackendOrigin
 import com.villacomputer.app.data.RepoResult
 import com.villacomputer.app.data.VillaLocalDatabase
 import com.villacomputer.app.data.VillaRepository
+import com.villacomputer.app.data.workerRefreshSnapshot
 import com.villacomputer.app.model.*
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -265,19 +266,22 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun refreshWorkers() {
         if (workerRefresh?.isActive == true) return
+        val initial = _uiState.value
+        val user = initial.user?.takeIf { it.role == "admin" } ?: return
         val token = repo.loadToken() ?: return
-        val base = _uiState.value.settings.baseUrl
+        val base = initial.settings.baseUrl
         workerRefresh = viewModelScope.launch {
             val result = runCatching { ApiClient.workerStatus(base, token) }
             if (!isActive || token != repo.loadToken()) return@launch
-            _uiState.update {
-                it.copy(
-                    workerStatus = result.getOrNull(),
-                    workerReceivedMs = android.os.SystemClock.elapsedRealtime(),
-                    workerError = result.exceptionOrNull()?.let { error ->
-                        if (error is java.io.IOException) error.message else "Ungültige Worker-Antwort."
-                    },
-                )
+            _uiState.update { current ->
+                if (current.settings.baseUrl != base || current.user?.id != user.id || current.user?.role != "admin") {
+                    current
+                } else {
+                    val snapshot = workerRefreshSnapshot(current.workerStatus, current.workerReceivedMs,
+                        result, android.os.SystemClock.elapsedRealtime())
+                    current.copy(workerStatus = snapshot.status, workerReceivedMs = snapshot.receivedMs,
+                        workerError = snapshot.error)
+                }
             }
         }
     }
@@ -285,7 +289,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     // The calling dialog owns the invitation. Never put its code in UI state or storage.
     suspend fun changeWorkerAccess(worker: String, revoke: Boolean): String? {
         val ui = _uiState.value
-        check(ui.user?.role == "admin" && ui.isOnline)
+        check(ui.user?.role == "admin" && ui.isOnline && ui.workerError == null)
         val token = checkNotNull(repo.loadToken())
         try {
             val code = if (revoke) {
@@ -307,7 +311,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setIntake(worker: String, paused: Boolean) {
         val ui = _uiState.value
-        if (ui.user?.role != "admin" || !ui.isOnline || ui.updatingWorker != null) return
+        if (ui.user?.role != "admin" || !ui.isOnline || ui.workerError != null || ui.updatingWorker != null) return
         val node = ui.workerStatus?.workers?.firstOrNull { it.worker == worker } ?: return
         if (!node.acceptsJobs || node.paused == null || node.paused == paused) return
         val token = repo.loadToken() ?: return
@@ -349,7 +353,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun queueDiagnostics() {
         val ui = _uiState.value
-        if (ui.user?.role != "admin" || !ui.isOnline || ui.submittingDiagnostics) return
+        if (ui.user?.role != "admin" || !ui.isOnline || ui.workerError != null || ui.submittingDiagnostics) return
         val token = repo.loadToken() ?: return
         _uiState.update { it.copy(submittingDiagnostics = true) }
         viewModelScope.launch {

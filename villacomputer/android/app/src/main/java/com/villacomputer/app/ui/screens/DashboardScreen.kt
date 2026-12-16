@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.villacomputer.app.model.ComputeJob
 import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.data.completedDiagnosticHistory
+import com.villacomputer.app.model.WorkerStatus
 import com.villacomputer.app.data.diagnosticAvailability
 import com.villacomputer.app.ui.PrimaryTab
 import com.villacomputer.app.ui.SubModule
@@ -339,8 +341,14 @@ private fun WorkerPanel(
                 Text("Für die Rechnerdiagnose ist ein Administratorkonto erforderlich.")
                 TextButton(onClick = onAccount) { Text("Zum Konto") }
             }
-            !ui.isOnline -> Text(if (ui.isRefreshing) "Verbinde …" else "Keine Verbindung zum Backend.")
-            ui.workerError != null -> Text(ui.workerError, color = vc.amber)
+            !ui.isOnline -> {
+                Text(if (ui.isRefreshing) "Verbinde …" else "Keine Verbindung zum Backend.")
+                ReadOnlyWorkerDiagnosticHistory(status)
+            }
+            ui.workerError != null -> {
+                Text(ui.workerError, color = vc.amber)
+                ReadOnlyWorkerDiagnosticHistory(status)
+            }
             status == null -> Text("Warte auf den ersten Worker-Status …")
             else -> {
                 Text("Stand ${formatClockDe(status.serverTime)}", color = vc.mutedText, fontSize = 12.sp)
@@ -408,6 +416,16 @@ private fun WorkerPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ReadOnlyWorkerDiagnosticHistory(status: WorkerStatus?) {
+    val jobs = completedDiagnosticHistory(status)
+    if (jobs.isNotEmpty() && status != null) {
+        Text("Letzte bestätigte Diagnosewerte · nicht aktuell", fontWeight = FontWeight.SemiBold)
+        Text("Stand ${formatClockDe(status.serverTime)}", fontSize = 12.sp)
+        jobs.forEach { DiagnosticJobRow(it) }
     }
 }
 

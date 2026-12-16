@@ -410,5 +410,17 @@ aktuell gemeldeten bereitstehenden Rechner. Eine Meldung bedeutet noch
 nicht, dass ein Auftrag übernommen wurde. Das manuelle Einreihen bleibt
 bewusst möglich; es wird kein Live-Auftrag für diese Prüfung ausgelöst.
 
+Nachweis 030: [PR #53](https://github.com/niknight1403/VillaComputer/pull/53),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49665535158)
+mit sieben verifizierten Status-/Layouttests und erfolgreichem Offline-Emulator im zweiten Versuch.
+
+## 031 – Bestätigte Diagnosewerte bei Verbindungsverlust lesbar halten
+
+Ein verlorener oder vorübergehend nicht erreichbarer Worker-Status lässt
+bestätigte Messwerte derselben Sitzung lesbar, ohne Zeitstempel neu zu setzen.
+Die Ansicht ist als nicht aktuell gekennzeichnet und bietet keine Steuerung.
+Zugriffsfehler, ungültige Antworten und ein Sitzungswechsel lassen alte Werte
+nicht weiter anzeigen. Der Test verwendet nur synthetische Daten.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
