@@ -544,5 +544,16 @@ zeigt «Abgeschlossen» nur, wenn auch die Messwerte gültig sind. Fehlende
 oder unlesbare Daten werden als nicht bestätigtes Ergebnis angezeigt;
 unverarbeitete Serverdaten bleiben ausgeblendet.
 
+Nachweis 041: [PR #65](https://github.com/niknight1403/VillaComputer/pull/65),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49923529249).
+Android-, Backend- und API34-Offline-Emulatorprüfung bestanden; beide Nachweisarchive separat geprüft.
+
+## 042 – Runner-Übersicht ohne sichtbare Zugangsdaten
+
+Die Android-Runnerliste zeigt Namen und Status, aber keine vom Server
+zurückgegebenen Runner-Token. Die Übersicht und ihre TalkBack-Inhalte
+enthalten diese Zugangsdaten nicht. Registrierung und Heartbeat bleiben
+unverändert.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
