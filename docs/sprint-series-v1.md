@@ -434,5 +434,19 @@ Auftragsannahme und Diagnose starten erst nach einer gültigen neuen
 Statusantwort. Offene Zugriffs-Dialoge werden beim Verbindungswechsel
 geschlossen. Es wird keine Live-Aktion getestet.
 
+Nachweis 032: [PR #55](https://github.com/niknight1403/VillaComputer/pull/55),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49711865769)
+mit elf unabhängig verifizierten Testfällen und echtem Offline-Emulator.
+
+## 033 – Wiederherstellung nur aus vollständiger SQLite-Sicherung
+
+Die Probe-Wiederherstellung lehnt eine aktive WAL-Datenbank sowie eine
+isolierte Kopie ihrer Hauptdatei ab, selbst mit passender Prüfsumme und
+intaktem SQLite-Dateiformat. Nicht in die Hauptdatei geschriebene
+Transaktionen könnten sonst fehlen. Ein Ziel mit vorhandener SQLite-
+Begleitdatei wird ohne Änderung abgewiesen. Die reguläre Sicherung über
+die SQLite-Backup-API darf weiterhin aus einer WAL-Datenbank lesen;
+alle Prüfungen laufen ausschließlich mit Wegwerf-Daten.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
