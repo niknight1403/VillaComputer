@@ -1,6 +1,8 @@
 package com.villacomputer.app
 
 import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.data.workerErrorAfterDashboardConnection
+import com.villacomputer.app.data.canControlWorkers
 import com.villacomputer.app.data.completedDiagnosticHistory
 import com.villacomputer.app.data.workerRefreshSnapshot
 import com.villacomputer.app.data.diagnosticAvailability
@@ -103,4 +105,21 @@ class WorkerDiagnosticResultTest {
             assertNotNull(out.error)
         }
     }
+    @Test fun recoveredDashboardDoesNotUnlockActionsBeforeFreshWorkerStatus() {
+        val prior = WorkerStatus(true, 1_000L, emptyList(), listOf(job.copy(output = realShape)))
+        assertTrue(canControlWorkers("admin", true, false, prior, null))
+        assertFalse(canControlWorkers("admin", false, false, prior, null))
+        val pending = workerErrorAfterDashboardConnection(false, true, prior, null)
+        assertNotNull(pending)
+        assertFalse(canControlWorkers("admin", true, false, prior, pending))
+        assertEquals(pending, workerErrorAfterDashboardConnection(true, true, prior, pending))
+        assertEquals(listOf(7L), completedDiagnosticHistory(prior).map { it.id })
+
+        val next = workerRefreshSnapshot(prior, 10, Result.success(prior.copy(serverTime = 1_005L)), 30)
+        assertTrue(canControlWorkers("admin", true, false, next.status, next.error))
+        assertFalse(canControlWorkers("admin", true, true, next.status, next.error))
+        assertFalse(canControlWorkers("guest", true, false, next.status, next.error))
+        assertFalse(canControlWorkers("admin", true, false, null, null))
+    }
+
 }

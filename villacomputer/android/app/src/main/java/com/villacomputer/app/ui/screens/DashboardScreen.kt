@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.villacomputer.app.model.ComputeJob
 import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.ui.workerActionsAllowed
 import com.villacomputer.app.data.completedDiagnosticHistory
 import com.villacomputer.app.model.WorkerStatus
 import com.villacomputer.app.data.diagnosticAvailability
@@ -46,8 +47,8 @@ fun DashboardScreen(
     onIntake: (String, Boolean) -> Unit,
     onAccess: suspend (String, Boolean) -> String?,
 ) {
-    val access = remember(ui.user?.id, ui.user?.role) { mutableStateOf<AccessRequest?>(null) }
-    access.value?.let { request ->
+    val access = remember(ui.user?.id, ui.user?.role, ui.settings.baseUrl, ui.workerActionsAllowed) { mutableStateOf<AccessRequest?>(null) }
+    access.value?.takeIf { ui.workerActionsAllowed }?.let { request ->
         WorkerAccessDialog(request, onAccess) { access.value = null }
     }
     val vc = LocalVillaColors.current
@@ -341,6 +342,7 @@ private fun WorkerPanel(
                 Text("Für die Rechnerdiagnose ist ein Administratorkonto erforderlich.")
                 TextButton(onClick = onAccount) { Text("Zum Konto") }
             }
+            ui.isSigningOut -> Text("Abmeldung läuft …")
             !ui.isOnline -> {
                 Text(if (ui.isRefreshing) "Verbinde …" else "Keine Verbindung zum Backend.")
                 ReadOnlyWorkerDiagnosticHistory(status)
