@@ -511,5 +511,16 @@ wird auch mit seiner eigenen korrekten Prüfsumme abgelehnt. Das vorgelegte
 Paket wird dabei weder entpackt noch ausgeführt. Die CI prüft vor dem
 synthetischen Worker-Test; der Prüfer ist auch für Downloads nutzbar.
 
+Nachweis 038: [PR #62](https://github.com/niknight1403/VillaComputer/pull/62),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49835682362).
+Getrennte Prüfsummen für Test- und API34-Offline-Emulatorarchive bestätigt.
+
+## 039 – Letzte Rechnermeldung mit der Serverzeit anzeigen
+
+Meldealter, Auslastung und Diagnose-Verfügbarkeit verwenden dieselbe Zeitbasis.
+Ein Wert nach dem Zeitpunkt der letzten Serverantwort bleibt unbestätigt, bis
+eine neue Antwort ihn bestätigt. Die UI verspricht ab einer Minute keine
+sekundengenaue Aktualität.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

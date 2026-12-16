@@ -1,6 +1,8 @@
 package com.villacomputer.app
 
 import com.villacomputer.app.data.ApiClient
+import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.data.diagnosticAvailability
 import com.villacomputer.app.model.WorkerHeartbeat
 import com.villacomputer.app.model.VillaStateResponse
 import com.villacomputer.app.model.WorkerStatus
@@ -36,6 +38,28 @@ class WorkerStatusTest {
         assertEquals("CPU 0 %", node.copy(availableMb = null).usageLabel(500))
         assertEquals("512 MiB RAM verfügbar", node.copy(cpuPct = null).usageLabel(500))
         assertNull(node.copy(cpuPct = 101, availableMb = -1L).usageLabel(500))
+    }
+
+    @Test
+    fun futureHeartbeatNeverBecomesCurrentWithoutAConfirmedSnapshot() {
+        val node = WorkerHeartbeat(worker = "pc", lastSeen = 505, paused = false, cpuPct = 16)
+        assertNull(node.usageLabel(506, 500))
+        assertEquals("Keine bestätigte letzte Meldung", node.reportAgeLabel(506, 500))
+        assertEquals(DiagnosticAvailability.NO_RECENT_HEARTBEAT, diagnosticAvailability(listOf(node), 506, 500))
+        assertEquals("CPU 16 %", node.usageLabel(506, 506))
+        assertEquals("Letzte Meldung vor 1 s", node.reportAgeLabel(506, 506))
+        assertEquals(DiagnosticAvailability.REPORTED_READY, diagnosticAvailability(listOf(node), 506, 506))
+    }
+
+    @Test
+    fun workerHeadlineAndReadingsExpireOnSameServerClockBoundary() {
+        val node = WorkerHeartbeat(worker = "pc", lastSeen = 500, paused = false, cpuPct = 16)
+        assertEquals("Letzte Meldung vor 59 s", node.reportAgeLabel(559, 500))
+        assertEquals("CPU 16 %", node.usageLabel(559, 500))
+        assertEquals(DiagnosticAvailability.REPORTED_READY, diagnosticAvailability(listOf(node), 559, 500))
+        assertEquals("Letzte Meldung vor mindestens 1 Min.", node.reportAgeLabel(560, 500))
+        assertNull(node.usageLabel(560, 500))
+        assertEquals(DiagnosticAvailability.NO_RECENT_HEARTBEAT, diagnosticAvailability(listOf(node), 560, 500))
     }
 
     @Test

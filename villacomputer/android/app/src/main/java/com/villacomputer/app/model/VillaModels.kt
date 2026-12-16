@@ -328,9 +328,19 @@ data class WorkerHeartbeat(
     val acceptsJobs: Boolean
         get() = access == null || access == "shared" || access == "individual"
 
-    fun usageLabel(nowSec: Long): String? {
-        if (!acceptsJobs) return null
-        if (lastSeen <= 0L || nowSec - lastSeen !in 0L..59L) return null
+    internal fun reportAgeSeconds(nowSec: Long, snapshotSec: Long): Long? =
+        if (lastSeen > 0L && lastSeen <= snapshotSec && lastSeen <= nowSec) nowSec - lastSeen else null
+
+    internal fun recentlyReported(nowSec: Long, snapshotSec: Long): Boolean =
+        reportAgeSeconds(nowSec, snapshotSec)?.let { it < 60L } == true
+
+    internal fun reportAgeLabel(nowSec: Long, snapshotSec: Long): String {
+        val age = reportAgeSeconds(nowSec, snapshotSec) ?: return "Keine bestätigte letzte Meldung"
+        return if (age < 60L) "Letzte Meldung vor ${age} s" else "Letzte Meldung vor mindestens 1 Min."
+    }
+
+    fun usageLabel(nowSec: Long, snapshotSec: Long = nowSec): String? {
+        if (!acceptsJobs || !recentlyReported(nowSec, snapshotSec)) return null
         return listOfNotNull(
             cpuPct?.takeIf { it in 0..100 }?.let { "CPU $it %" },
             availableMb?.takeIf { it in 0L..memoryMb }?.let { "$it MiB RAM verfügbar" },

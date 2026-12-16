@@ -63,6 +63,7 @@ jobs:
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.BackendSyncSessionTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.ManualSyncGateTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerDiagnostic*.xml
+            villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerStatus.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.VillaComputerTest.xml
           if-no-files-found: error
           retention-days: 7

@@ -358,14 +358,14 @@ private fun WorkerPanel(
                 // Anchor to the server clock. Readings expire even when polling is disabled.
                 val received = ui.workerReceivedMs
                 fun serverNow() = status.serverTime + (SystemClock.elapsedRealtime() - received) / 1000L
-                val clock = produceState(serverNow(), received) {
+                val clock = produceState(serverNow(), received, status.serverTime) {
                     do {
                         value = serverNow()
                         delay(1000L)
                     } while (value < status.serverTime + 60L)
                 }
-                val now = maxOf(clock.value, serverNow())
-                WorkerDiagnosticAvailabilityNotice(diagnosticAvailability(status.workers, now))
+                val now = serverNow().let { fresh -> if (clock.value in status.serverTime..fresh) clock.value else fresh }
+                WorkerDiagnosticAvailabilityNotice(diagnosticAvailability(status.workers, now, status.serverTime))
                 status.workers.forEach { node ->
                     Spacer(Modifier.height(8.dp))
                     Text(node.worker, fontWeight = FontWeight.SemiBold)
@@ -400,10 +400,10 @@ private fun WorkerPanel(
                         })
                     }
                     Text("${node.cpuCount} CPUs · ${node.memoryMb} MiB RAM", fontSize = 13.sp)
-                    node.usageLabel(now)?.let { usage ->
+                    node.usageLabel(now, status.serverTime)?.let { usage ->
                         Text(usage, color = vc.cyan, fontSize = 13.sp)
                     }
-                    Text("Letzte Meldung ${formatRelativeDe(node.lastSeen)}", color = vc.mutedText, fontSize = 12.sp)
+                    Text(node.reportAgeLabel(now, status.serverTime), color = vc.mutedText, fontSize = 12.sp)
                 }
                 Button(
                     onClick = onDiagnostics,
