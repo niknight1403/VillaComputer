@@ -461,5 +461,19 @@ ursprüngliche Sicherung und die laufende Datenbank ändern sich nicht.
 Ohne die Flagge bleibt die Wiederherstellung bytegleich. Die neue
 Prüfsumme der veränderten Kopie wird separat ausgegeben.
 
+Nachweis 034: [PR #57](https://github.com/niknight1403/VillaComputer/pull/57),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49745799712).
+Drei SQLite-Regressionen, synthetische PHP-Anmeldung auf der Wiederherstellung,
+Android-Prüfung und echter Offline-Emulator bestanden.
+
+## 035 – SQLite-Sicherung erst nach bestätigtem Verzeichnissync melden
+
+Der Inhalt wird weiterhin vor Veröffentlichung synchronisiert. Anschließend
+wird auch das Zielverzeichnis nach dem Anlegen des finalen Namens und Entfernen
+der temporären Datei synchronisiert. Wenn das nicht gelingt, meldet das
+Werkzeug keinen Erfolg und lässt die bereits angelegte Kopie zur Prüfung
+stehen. Vor erneutem Versuch den Zustand prüfen und einen neuen Pfad wählen.
+Es wird keine vorhandene Kopie überschrieben.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

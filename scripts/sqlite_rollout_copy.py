@@ -34,6 +34,14 @@ def has_sidecar(path):
     return False
 
 
+def sync_directory(folder):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def require_standalone(path):
     # SQLite's file header read/write versions are both 1 for a rollback-mode
     # snapshot. An immutable connection deliberately ignores a live WAL.
@@ -126,11 +134,18 @@ def checked_copy(source, destination, web_root, expected=None, *, expire_session
         if has_sidecar(destination):
             raise FileExistsError("destination has an existing SQLite sidecar; choose a fresh path")
         os.link(temp, destination, follow_symlinks=False)
-        return actual
     finally:
         temp.unlink(missing_ok=True)
         for suffix in SIDECAR_SUFFIXES:
             Path(str(temp) + suffix).unlink(missing_ok=True)
+    # The file fsync protects bytes, not its name. Flush the final link and
+    # removal of the staging name before reporting a durable copy.
+    try:
+        sync_directory(folder)
+    except OSError as error:
+        raise OSError("copy exists, but directory durability could not be confirmed; "
+                      "verify the destination before retrying") from error
+    return actual
 
 
 def main():
