@@ -475,5 +475,17 @@ Werkzeug keinen Erfolg und lässt die bereits angelegte Kopie zur Prüfung
 stehen. Vor erneutem Versuch den Zustand prüfen und einen neuen Pfad wählen.
 Es wird keine vorhandene Kopie überschrieben.
 
+Nachweis 035: [PR #58](https://github.com/niknight1403/VillaComputer/pull/58),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49766249669).
+Beide SQLite-Regressionen, Android-Prüfung und echter Offline-Emulator bestanden.
+
+## 036 – Inhalt des Backend-Pakets mit dem Git-Stand abgleichen
+
+Die ZIP-Prüfsumme belegt die übertragenen Bytes. Mit `--repo` vergleicht
+die Prüfung zusätzlich jede Website-Datei mit dem ausgewählten Commit in
+einer vertrauenswürdigen lokalen Git-Kopie. Ein bearbeiteter Arbeitsbaum
+beeinflusst das Ergebnis nicht. Die CI verlangt den Git-Abgleich; ohne
+`--repo` wird nur die Commit-Angabe im Manifest geprüft.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

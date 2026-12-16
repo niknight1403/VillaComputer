@@ -6,15 +6,16 @@ import io
 import json
 from pathlib import Path
 import re
+import subprocess
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
-from scripts.build_backend_bundle import FILES
+from scripts.build_backend_bundle import FILES, git, site_objects
 
 MAX_BYTES = 4 * 1024 * 1024
 EXPECTED = {'manifest.json'} | {'site/' + name for name in FILES}
 
 
-def inspect_bundle(path, expected_sha, expected_revision):
+def inspect_bundle(path, expected_sha, expected_revision, *, repo=None):
     if not re.fullmatch(r'[0-9a-f]{64}', expected_sha):
         raise ValueError('Eine vollständige SHA-256-Prüfsumme ist erforderlich.')
     if not re.fullmatch(r'[0-9a-f]{40}', expected_revision):
@@ -46,6 +47,12 @@ def inspect_bundle(path, expected_sha, expected_revision):
         manifest = json.loads(archive.read(manifest_info))
         if manifest != {'commit': expected_revision, 'files': sorted(FILES)}:
             raise ValueError('Commit-ID oder Dateiliste im Paketmanifest stimmt nicht.')
+        if repo is not None:
+            # Read the expected bytes from the named commit, never the dirty
+            # checkout or the archive's self-reported manifest.
+            for name, oid in site_objects(repo, expected_revision).items():
+                if archive.read('site/' + name) != git(repo, 'cat-file', 'blob', oid):
+                    raise ValueError(f'Paketinhalt stimmt nicht mit Git überein: {name}')
     return actual_sha
 
 
@@ -54,12 +61,16 @@ def main():
     parser.add_argument('bundle', type=Path)
     parser.add_argument('--sha256', required=True, help='expected digest from a trusted source')
     parser.add_argument('--revision', required=True, help='expected full commit SHA')
+    parser.add_argument('--repo', type=Path, help='trusted local Git checkout for content verification')
     args = parser.parse_args()
     try:
-        actual = inspect_bundle(args.bundle, args.sha256, args.revision)
-    except (OSError, ValueError, BadZipFile, RuntimeError) as error:
+        actual = inspect_bundle(args.bundle, args.sha256, args.revision, repo=args.repo)
+    except (OSError, ValueError, BadZipFile, RuntimeError, subprocess.SubprocessError) as error:
         parser.exit(1, f'Site-Paket nicht bestätigt: {error}\n')
-    print(f'Site-Paket bestätigt: Commit {args.revision}, SHA-256 {actual}, {len(FILES)} Dateien.')
+    if args.repo is None:
+        print(f'Site-Paket bestätigt: Commit-Angabe {args.revision}, SHA-256 {actual}, {len(FILES)} Dateien.')
+    else:
+        print(f'Site-Paket bytegenau gegen Git bestätigt: Commit {args.revision}, SHA-256 {actual}, {len(FILES)} Dateien.')
 
 
 if __name__ == '__main__':

@@ -7,6 +7,7 @@ import unittest
 from zipfile import ZipFile
 
 from scripts.build_backend_bundle import build, FILES, SITE
+from scripts.verify_backend_bundle import inspect_bundle
 
 
 class BundleTest(unittest.TestCase):
@@ -72,3 +73,25 @@ class BundleTest(unittest.TestCase):
         path.symlink_to('index.php')
         with self.assertRaises(ValueError):
             build(self.repo, self.commit(), self.root / 'refused.zip')
+
+    def test_verify_bundle_matches_git_snapshot_not_the_worktree(self):
+        dest = self.root / 'exact.zip'
+        build(self.repo, self.original, dest)
+        sha = hashlib.sha256(dest.read_bytes()).hexdigest()
+        (self.repo / SITE / 'api.php').write_text('dirty override')
+        self.assertEqual(inspect_bundle(dest, sha, self.original, repo=self.repo), sha)
+
+    def test_verify_bundle_rejects_site_bytes_from_different_revision(self):
+        original_bundle = self.root / 'exact.zip'
+        build(self.repo, self.original, original_bundle)
+        different_bundle = self.root / 'different.zip'
+        with ZipFile(original_bundle) as source, ZipFile(different_bundle, 'w') as destination:
+            for info in source.infolist():
+                body = source.read(info)
+                if info.filename == 'site/style.css':
+                    body = b'body { color: blue }\n'
+                destination.writestr(info, body)
+        sha = hashlib.sha256(different_bundle.read_bytes()).hexdigest()
+        self.assertEqual(inspect_bundle(different_bundle, sha, self.original), sha)
+        with self.assertRaisesRegex(ValueError, 'Git.*style.css'):
+            inspect_bundle(different_bundle, sha, self.original, repo=self.repo)
