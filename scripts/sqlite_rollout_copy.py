@@ -43,7 +43,31 @@ def require_standalone(path):
         raise ValueError("restore requires a standalone SQLite backup, not a WAL database")
 
 
-def checked_copy(source, destination, web_root, expected=None):
+def expire_app_sessions(path):
+    # Operate only on the private, verified output copy. Current and legacy
+    # tables are fixed product schema, not provided by a caller.
+    with closing(sqlite3.connect(path, timeout=2)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA secure_delete=ON")
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            names = ("auth_tokens_secure", "auth_tokens")
+            schema = dict(db.execute(
+                "SELECT name, type FROM pragma_table_list WHERE schema='main' AND name IN (?, ?)", names))
+            if schema.get(names[0]) != "table" or any(kind != "table" for kind in schema.values()):
+                raise ValueError("unrecognized app session tables")
+            if db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name IN (?, ?)", names
+            ).fetchone():
+                raise ValueError("unexpected trigger on app session table")
+            db.execute("DELETE FROM auth_tokens_secure")
+            if names[1] in schema:
+                db.execute("DELETE FROM auth_tokens")
+
+
+def checked_copy(source, destination, web_root, expected=None, *, expire_sessions=False):
+    if expire_sessions and expected is None:
+        raise ValueError("app session expiry requires a verified restore input")
     if source.is_symlink() or not source.is_file():
         raise ValueError("source must be an existing regular database file, not a symlink")
     source = source.resolve(strict=True)
@@ -93,6 +117,10 @@ def checked_copy(source, destination, web_root, expected=None):
             require_standalone(temp)
             if has_sidecar(source):
                 raise ValueError("restore requires a standalone SQLite backup with no sidecars")
+        if expire_sessions:
+            expire_app_sessions(temp)
+            verified(temp)
+            actual = digest(temp)
         with temp.open("rb") as out:
             os.fsync(out.fileno())
         if has_sidecar(destination):
@@ -111,9 +139,12 @@ def main():
     parser.add_argument("destination", type=Path)
     parser.add_argument("--web-root", type=Path, required=True)
     parser.add_argument("--restore-sha256", help="copy a verified backup to a new rehearsal-only path")
+    parser.add_argument("--expire-app-sessions", action="store_true",
+                        help="require fresh app login on the new restored copy; produces a different digest")
     opts = parser.parse_args()
     try:
-        actual = checked_copy(opts.source, opts.destination, opts.web_root, opts.restore_sha256)
+        actual = checked_copy(opts.source, opts.destination, opts.web_root, opts.restore_sha256,
+                              expire_sessions=opts.expire_app_sessions)
     except (OSError, sqlite3.Error, ValueError) as error:
         print(f"SQLite copy refused: {error}", file=sys.stderr)
         return 1

@@ -85,3 +85,50 @@ class RolloutCopyTests(unittest.TestCase):
             checked_copy(self.snapshot, self.restore, self.web, sha)
         self.assertEqual(sidecar.read_bytes(), b"keep existing sidecar")
         self.assertFalse(self.restore.exists())
+
+    def test_expiring_app_sessions_changes_only_the_fresh_restore(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.executescript("""
+                CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
+                INSERT INTO users VALUES (1, 'fixture');
+                CREATE TABLE auth_tokens_secure (token_hash TEXT);
+                INSERT INTO auth_tokens_secure VALUES ('fixture-hash');
+                CREATE TABLE auth_tokens (token TEXT);
+                INSERT INTO auth_tokens VALUES ('fixture-legacy');
+            """)
+        sha = checked_copy(self.source, self.snapshot, self.web)
+        restored_sha = checked_copy(self.snapshot, self.restore, self.web, sha, expire_sessions=True)
+        self.assertNotEqual(restored_sha, sha)
+        self.assertEqual(restored_sha, digest(self.restore))
+        self.assertEqual(digest(self.snapshot), sha)
+        for file in (self.source, self.snapshot, self.restore):
+            with closing(sqlite3.connect(file)) as db:
+                expected = 0 if file == self.restore else 1
+                self.assertEqual(db.execute("SELECT count(*) FROM auth_tokens_secure").fetchone()[0], expected)
+                self.assertEqual(db.execute("SELECT count(*) FROM auth_tokens").fetchone()[0], expected)
+                self.assertEqual(db.execute("SELECT name FROM users").fetchall(), [("fixture",)])
+
+    def test_session_expiry_requires_verified_restore_and_known_schema(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("CREATE TABLE unrelated (id INTEGER PRIMARY KEY)")
+        with self.assertRaisesRegex(ValueError, "verified restore"):
+            checked_copy(self.source, self.restore, self.web, expire_sessions=True)
+        sha = checked_copy(self.source, self.snapshot, self.web)
+        with self.assertRaisesRegex(ValueError, "unrecognized"):
+            checked_copy(self.snapshot, self.restore, self.web, sha, expire_sessions=True)
+        self.assertFalse(self.restore.exists())
+        self.assertEqual(digest(self.snapshot), sha)
+
+    def test_session_expiry_does_not_run_unexpected_table_triggers(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.executescript("""
+                CREATE TABLE auth_tokens_secure (token_hash TEXT);
+                CREATE TABLE unrelated (id INTEGER PRIMARY KEY);
+                CREATE TRIGGER unexpected AFTER DELETE ON auth_tokens_secure
+                    BEGIN DELETE FROM unrelated; END;
+            """)
+        sha = checked_copy(self.source, self.snapshot, self.web)
+        with self.assertRaisesRegex(ValueError, "unexpected trigger"):
+            checked_copy(self.snapshot, self.restore, self.web, sha, expire_sessions=True)
+        self.assertFalse(self.restore.exists())
+        self.assertEqual(digest(self.snapshot), sha)

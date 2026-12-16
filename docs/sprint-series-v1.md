@@ -448,5 +448,18 @@ Begleitdatei wird ohne Änderung abgewiesen. Die reguläre Sicherung über
 die SQLite-Backup-API darf weiterhin aus einer WAL-Datenbank lesen;
 alle Prüfungen laufen ausschließlich mit Wegwerf-Daten.
 
+Nachweis 033: [PR #56](https://github.com/niknight1403/VillaComputer/pull/56),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49728281270)
+mit beiden SQLite-Regressionen, Android-Prüfung und echtem Offline-Emulator.
+
+## 034 – Alte App-Sitzungen in einer Probewiederherstellung verwerfen
+
+Die optionale Flagge `--expire-app-sessions` arbeitet nur auf einer neuen
+Kopie nach Prüfsummen- und Integritätsprüfung. Alte App-Anmeldungen gelten
+dort nicht mehr; Benutzer und Audit-Berichte bleiben erhalten. Die
+ursprüngliche Sicherung und die laufende Datenbank ändern sich nicht.
+Ohne die Flagge bleibt die Wiederherstellung bytegleich. Die neue
+Prüfsumme der veränderten Kopie wird separat ausgegeben.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
