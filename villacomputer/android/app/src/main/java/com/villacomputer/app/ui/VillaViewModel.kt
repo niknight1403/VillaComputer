@@ -12,6 +12,7 @@ import com.villacomputer.app.data.RepoResult
 import com.villacomputer.app.data.VillaLocalDatabase
 import com.villacomputer.app.data.VillaRepository
 import com.villacomputer.app.data.workerRefreshSnapshot
+import com.villacomputer.app.data.diagnosticQueueMessage
 import com.villacomputer.app.data.workerErrorAfterDashboardConnection
 import com.villacomputer.app.data.canControlWorkers
 import com.villacomputer.app.model.*
@@ -371,10 +372,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     submittingDiagnostics = false,
-                    bannerMessage = result.getOrNull()?.let { id ->
-                        "Diagnose #$id wartet auf einen Rechner."
-                    } ?: (result.exceptionOrNull() as? java.io.IOException)?.message
-                        ?: "Diagnose nicht bestätigt. Bitte zuerst die Auftragsliste prüfen.",
+                    bannerMessage = diagnosticQueueMessage(result),
                 )
             }
             workerRefresh?.cancel()

@@ -47,6 +47,12 @@ internal fun diagnosticQueueId(raw: String): Long {
     return id
 }
 
+internal fun diagnosticQueueMessage(result: Result<Long>): String {
+    val id = result.getOrNull()?.takeIf { it > 0L }
+    return if (id != null) "Diagnose #$id wartet auf einen Rechner."
+    else "Diagnose nicht bestätigt. Bitte zuerst die Auftragsliste prüfen."
+}
+
 internal enum class DiagnosticAvailability {
     NO_AUTHORIZED_WORKER, NO_RECENT_HEARTBEAT, PAUSED, UNKNOWN, REPORTED_READY,
 }

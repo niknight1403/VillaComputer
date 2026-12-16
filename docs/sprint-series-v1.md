@@ -522,5 +522,16 @@ Ein Wert nach dem Zeitpunkt der letzten Serverantwort bleibt unbestätigt, bis
 eine neue Antwort ihn bestätigt. Die UI verspricht ab einer Minute keine
 sekundengenaue Aktualität.
 
+Nachweis 039: [PR #63](https://github.com/niknight1403/VillaComputer/pull/63),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49874586404).
+Neue Zeitgrenzen im separat geprüften WorkerStatus-Testbericht bestätigt.
+
+## 040 – Unbestätigte Diagnoseaufträge eindeutig anzeigen
+
+Bei einem Abbruch oder einer unlesbaren Antwort ist nicht bekannt, ob
+der Auftrag eingereiht wurde. Android verweist dann auf die Auftragsliste,
+statt einen Serverfehlertext anzuzeigen oder erneut zu senden. Nur eine
+bestätigte positive Auftrags-ID wird als wartende Diagnose angezeigt.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
