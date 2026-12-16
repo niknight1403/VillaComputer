@@ -50,6 +50,21 @@ class WorkerDiagnosticLayoutTest {
         compose.onNodeWithText("internal text").assertDoesNotExist()
     }
 
+    @Test fun completedTransportWithInvalidOutputDoesNotClaimVerifiedResult() {
+        val raw = """{"cpu_count":"internal failure","timestamp":1760000000}"""
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.width(280.dp)) {
+                    DiagnosticJobRow(WorkerJob(9, "diagnostics", "completed", worker = "runner-test", output = raw))
+                }
+            }
+        }
+        compose.onNodeWithText("Diagnose #9 · Beendet ohne bestätigtes Ergebnis").assertIsDisplayed()
+        compose.onNodeWithText("Kein lesbares Diagnoseergebnis erhalten.").assertIsDisplayed()
+        compose.onNodeWithText("Diagnose #9 · Abgeschlossen").assertDoesNotExist()
+        compose.onNodeWithText(raw).assertDoesNotExist()
+    }
+
     @Test fun showsWhyADiagnosticWaitsWithoutClaimingExecution() {
         compose.setContent {
             MaterialTheme {

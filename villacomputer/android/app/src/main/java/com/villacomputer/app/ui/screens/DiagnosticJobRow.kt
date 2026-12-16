@@ -16,13 +16,13 @@ import java.util.Locale
 
 @Composable
 internal fun DiagnosticJobRow(job: WorkerJob) {
+    val reading = job.diagnosticReading()
     val label = when (job.status) {
         "queued" -> "Wartet auf einen Rechner"
         "running" -> "Läuft"
-        "completed" -> "Abgeschlossen"
+        "completed" -> if (reading != null) "Abgeschlossen" else "Beendet ohne bestätigtes Ergebnis"
         else -> "Auftragsstatus unbekannt"
     }
-    val reading = job.diagnosticReading()
     Column(Modifier.padding(vertical = 6.dp)) {
         Text("Diagnose #${job.id} · $label", fontWeight = FontWeight.Medium)
         if (job.status == "running" || job.status == "completed") {
