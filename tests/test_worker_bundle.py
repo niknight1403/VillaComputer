@@ -1,3 +1,4 @@
+import hashlib
 import subprocess
 import sys
 import unittest
@@ -6,6 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 
 from scripts.build_worker import build, MODULES
+from scripts.verify_worker_bundle import MAX_WORKER_BYTES, verify_worker
 
 
 class WorkerBundleTest(unittest.TestCase):
@@ -67,3 +69,34 @@ class WorkerBundleTest(unittest.TestCase):
                     build(dest, repo=repo, revision=revision)
                 self.assertFalse(dest.exists())
                 self.assertEqual(list(repo.glob('.vc-worker-*')), [])
+
+    def test_verify_worker_rejects_different_bundle_even_with_matching_digest(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            self.git(repo, 'init', '-q')
+            source = repo / 'worker'
+            source.mkdir()
+            for module in MODULES:
+                (source / f'{module}.py').write_text(f'# committed {module}\n')
+            base = self.commit_worker(repo)
+            dest = repo / 'worker.pyz'
+            build(dest, repo=repo, revision=base)
+            expected = hashlib.sha256(dest.read_bytes()).hexdigest()
+            (source / 'worker.py').write_text('# unrelated worktree change\n')
+            self.assertEqual(verify_worker(dest, expected, repo, base), expected)
+            with self.assertRaisesRegex(ValueError, 'Prüfsumme'):
+                verify_worker(dest, '0' * 64, repo, base)
+            different = self.commit_worker(repo)
+            other = repo / 'other.pyz'
+            build(other, repo=repo, revision=different)
+            own_digest = hashlib.sha256(other.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, 'bytegenau'):
+                verify_worker(other, own_digest, repo, base)
+
+    def test_verify_worker_declines_oversize_before_git_lookup(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory)
+            dest = repo / 'oversize.pyz'
+            dest.write_bytes(b'0' * (MAX_WORKER_BYTES + 1))
+            with self.assertRaisesRegex(ValueError, '1 MiB'):
+                verify_worker(dest, '0' * 64, repo, 'a' * 40)

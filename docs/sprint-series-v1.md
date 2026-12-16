@@ -499,5 +499,17 @@ symbolische Links werden abgewiesen. Das vollständige Paket erscheint erst
 nach erfolgreichem Build am Ziel, ohne vorhandene Dateien zu überschreiben.
 Der bisherige lokale Aufruf bleibt möglich, bindet das Paket aber nicht an Git.
 
+Nachweis 037: [PR #61](https://github.com/niknight1403/VillaComputer/pull/61),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49810386362).
+Revisionsgebundener Worker, isolierte echte Audit-Ausführung und Offline-Emulator bestanden.
+
+## 038 – Worker-Paket prüfen, bevor es gestartet wird
+
+Die Prüfung vergleicht Prüfsumme und ZIP-Bytes mit dem exakten Commit aus
+einer vertrauenswürdigen Git-Kopie. Ein Paket aus einem anderen Commit
+wird auch mit seiner eigenen korrekten Prüfsumme abgelehnt. Das vorgelegte
+Paket wird dabei weder entpackt noch ausgeführt. Die CI prüft vor dem
+synthetischen Worker-Test; der Prüfer ist auch für Downloads nutzbar.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
