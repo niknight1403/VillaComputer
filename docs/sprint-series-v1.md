@@ -533,5 +533,16 @@ der Auftrag eingereiht wurde. Android verweist dann auf die Auftragsliste,
 statt einen Serverfehlertext anzuzeigen oder erneut zu senden. Nur eine
 bestätigte positive Auftrags-ID wird als wartende Diagnose angezeigt.
 
+Nachweis 040: [PR #64](https://github.com/niknight1403/VillaComputer/pull/64),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49899900664).
+Auftragsquittung und Fehlerhinweis im separat geprüften Android-Testbericht bestätigt.
+
+## 041 – Diagnoseende ohne bestätigtes Ergebnis unterscheiden
+
+Der Serverstatus «completed» bestätigt das Ende der Verarbeitung. Android
+zeigt «Abgeschlossen» nur, wenn auch die Messwerte gültig sind. Fehlende
+oder unlesbare Daten werden als nicht bestätigtes Ergebnis angezeigt;
+unverarbeitete Serverdaten bleiben ausgeblendet.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
