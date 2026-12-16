@@ -30,6 +30,8 @@ jobs:
           python3 -B -m scripts.verify_backend_bundle "$out/VillaComputer-site.zip" --sha256 "$digest" --revision "$GITHUB_SHA" --repo "$GITHUB_WORKSPACE"
           python3 -m zipfile -e "$out/VillaComputer-site.zip" "$stage/extracted"
           python3 -B scripts/build_worker.py "$out/VillaComputer-worker.pyz" --repo "$GITHUB_WORKSPACE" --revision "$GITHUB_SHA"
+          worker_digest="$(sha256sum "$out/VillaComputer-worker.pyz" | cut -d' ' -f1)"
+          python3 -B -m scripts.verify_worker_bundle "$out/VillaComputer-worker.pyz" --repo "$GITHUB_WORKSPACE" --revision "$GITHUB_SHA" --sha256 "$worker_digest"
           python3 tests/compute.py --site "$stage/extracted/site" --worker "$out/VillaComputer-worker.pyz"
           (cd "$out" && sha256sum VillaComputer-worker.pyz >> SHA256SUMS && sha256sum -c SHA256SUMS)
       - name: Save verified PHP site

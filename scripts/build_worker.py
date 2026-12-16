@@ -29,6 +29,16 @@ def committed_sources(repo, revision):
         yield module, git('cat-file', 'blob', oid.decode('ascii'))
 
 
+def write_bundle(handle, sources):
+    with ZipFile(handle, 'w') as bundle:
+        for module, data in sources:
+            name = '__main__' if module == 'worker' else module
+            entry = ZipInfo(name + '.py')
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            bundle.writestr(entry, data)
+
+
 def build(destination, *, repo=None, revision=None):
     if (repo is None) != (revision is None):
         raise ValueError('Provide --repo and --revision together.')
@@ -40,13 +50,8 @@ def build(destination, *, repo=None, revision=None):
         sources = committed_sources(repo, revision)
     fd, temp = tempfile.mkstemp(prefix='.vc-worker-', dir=destination.parent)
     try:
-        with os.fdopen(fd, 'w+b') as handle, ZipFile(handle, 'w') as bundle:
-            for module, data in sources:
-                name = '__main__' if module == 'worker' else module
-                entry = ZipInfo(name + '.py')
-                entry.create_system = 3
-                entry.external_attr = 0o100644 << 16
-                bundle.writestr(entry, data)
+        with os.fdopen(fd, 'w+b') as handle:
+            write_bundle(handle, sources)
         os.link(temp, destination)
     finally:
         os.unlink(temp)
