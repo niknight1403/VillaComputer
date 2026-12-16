@@ -1,8 +1,11 @@
 from contextlib import closing
+import os
 from pathlib import Path
+import stat
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.sqlite_rollout_copy import checked_copy, digest
 
@@ -132,3 +135,45 @@ class RolloutCopyTests(unittest.TestCase):
             checked_copy(self.snapshot, self.restore, self.web, sha, expire_sessions=True)
         self.assertFalse(self.restore.exists())
         self.assertEqual(digest(self.snapshot), sha)
+
+    def test_backup_syncs_file_then_final_directory_before_reporting_success(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("CREATE TABLE jobs (id TEXT PRIMARY KEY)")
+        operations = []
+        real_fsync = os.fsync
+
+        def observe(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                self.assertTrue(self.snapshot.is_file())
+                self.assertEqual(list(self.private.glob(".villa-copy-*")), [])
+                operations.append("directory")
+            else:
+                self.assertFalse(self.snapshot.exists())
+                operations.append("file")
+            return real_fsync(fd)
+
+        with patch("scripts.sqlite_rollout_copy.os.fsync", side_effect=observe):
+            sha = checked_copy(self.source, self.snapshot, self.web)
+        self.assertEqual(operations, ["file", "directory"])
+        self.assertEqual(sha, digest(self.snapshot))
+
+    def test_directory_sync_failure_leaves_verified_copy_without_returning_success(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.executescript("CREATE TABLE jobs (id TEXT); INSERT INTO jobs VALUES ('kept');")
+        original_sha = digest(self.source)
+        real_fsync = os.fsync
+
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("synthetic directory sync failure")
+            return real_fsync(fd)
+
+        with patch("scripts.sqlite_rollout_copy.os.fsync", side_effect=fail_directory):
+            with self.assertRaisesRegex(OSError, "directory durability could not be confirmed"):
+                checked_copy(self.source, self.snapshot, self.web)
+        self.assertEqual(digest(self.source), original_sha)
+        self.assertEqual(list(self.private.glob(".villa-copy-*")), [])
+        with closing(sqlite3.connect(self.snapshot)) as db:
+            self.assertEqual(db.execute("SELECT id FROM jobs").fetchall(), [("kept",)])
+        with self.assertRaises(FileExistsError):
+            checked_copy(self.source, self.snapshot, self.web)
