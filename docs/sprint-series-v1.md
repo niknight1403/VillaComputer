@@ -422,5 +422,17 @@ Die Ansicht ist als nicht aktuell gekennzeichnet und bietet keine Steuerung.
 Zugriffsfehler, ungültige Antworten und ein Sitzungswechsel lassen alte Werte
 nicht weiter anzeigen. Der Test verwendet nur synthetische Daten.
 
+Nachweis 031: [PR #54](https://github.com/niknight1403/VillaComputer/pull/54),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49694696233)
+mit zehn unabhängig verifizierten Testfällen und erfolgreichem Offline-Emulator.
+
+## 032 – Worker-Steuerung erst nach erneuter Statusbestätigung
+
+Wenn das Dashboard wieder erreichbar ist, gilt ein alter Worker-Status
+nicht als aktuell. Bestätigte Messwerte bleiben lesbar, aber Einladungen,
+Auftragsannahme und Diagnose starten erst nach einer gültigen neuen
+Statusantwort. Offene Zugriffs-Dialoge werden beim Verbindungswechsel
+geschlossen. Es wird keine Live-Aktion getestet.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

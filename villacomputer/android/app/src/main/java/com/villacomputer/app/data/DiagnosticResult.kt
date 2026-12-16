@@ -85,3 +85,13 @@ internal fun workerRefreshSnapshot(
 
 internal fun completedDiagnosticHistory(status: WorkerStatus?): List<WorkerJob> =
     status?.jobs.orEmpty().filter { it.diagnosticReading() != null }.take(5)
+
+internal fun workerErrorAfterDashboardConnection(
+    wasOnline: Boolean, isOnline: Boolean, status: WorkerStatus?, previousError: String?,
+): String? = previousError ?: if (!wasOnline && isOnline && status != null) {
+    "Verbindung wieder da. Warte auf einen neuen Worker-Status."
+} else null
+
+internal fun canControlWorkers(
+    role: String?, isOnline: Boolean, isSigningOut: Boolean, status: WorkerStatus?, error: String?,
+): Boolean = role == "admin" && isOnline && !isSigningOut && status != null && error == null
