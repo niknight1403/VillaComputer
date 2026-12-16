@@ -51,10 +51,12 @@ internal enum class DiagnosticAvailability {
     NO_AUTHORIZED_WORKER, NO_RECENT_HEARTBEAT, PAUSED, UNKNOWN, REPORTED_READY,
 }
 
-internal fun diagnosticAvailability(workers: List<WorkerHeartbeat>, nowSec: Long): DiagnosticAvailability {
+internal fun diagnosticAvailability(
+    workers: List<WorkerHeartbeat>, nowSec: Long, snapshotSec: Long = nowSec,
+): DiagnosticAvailability {
     val allowed = workers.filter { it.acceptsJobs }
     if (allowed.isEmpty()) return DiagnosticAvailability.NO_AUTHORIZED_WORKER
-    val current = allowed.filter { it.lastSeen > 0L && nowSec >= it.lastSeen && nowSec - it.lastSeen < 60L }
+    val current = allowed.filter { it.recentlyReported(nowSec, snapshotSec) }
     if (current.isEmpty()) return DiagnosticAvailability.NO_RECENT_HEARTBEAT
     if (current.any { it.paused == false }) return DiagnosticAvailability.REPORTED_READY
     if (current.all { it.paused == true }) return DiagnosticAvailability.PAUSED
