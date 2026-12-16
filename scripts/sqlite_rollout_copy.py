@@ -23,6 +23,26 @@ def verified(path):
             raise ValueError("SQLite integrity check failed")
 
 
+SIDECAR_SUFFIXES = ("-journal", "-wal", "-shm")
+
+
+def has_sidecar(path):
+    for suffix in SIDECAR_SUFFIXES:
+        sidecar = Path(str(path) + suffix)
+        if sidecar.exists() or sidecar.is_symlink():
+            return True
+    return False
+
+
+def require_standalone(path):
+    # SQLite's file header read/write versions are both 1 for a rollback-mode
+    # snapshot. An immutable connection deliberately ignores a live WAL.
+    with path.open("rb") as stream:
+        header = stream.read(20)
+    if header[18:20] != b"\x01\x01":
+        raise ValueError("restore requires a standalone SQLite backup, not a WAL database")
+
+
 def checked_copy(source, destination, web_root, expected=None):
     if source.is_symlink() or not source.is_file():
         raise ValueError("source must be an existing regular database file, not a symlink")
@@ -38,9 +58,13 @@ def checked_copy(source, destination, web_root, expected=None):
         raise ValueError("destination directory must be private (mode 0700)")
     if destination.exists() or destination.is_symlink():
         raise FileExistsError("destination already exists; choose a fresh path")
+    if has_sidecar(destination):
+        raise FileExistsError("destination has an existing SQLite sidecar; choose a fresh path")
     if expected is not None and (len(expected) != 64 or
                                 any(c not in "0123456789abcdef" for c in expected)):
         raise ValueError("expected SHA-256 must be 64 lowercase hexadecimal characters")
+    if expected is not None and has_sidecar(source):
+        raise ValueError("restore requires a standalone SQLite backup with no sidecars")
     fd, name = tempfile.mkstemp(prefix=".villa-copy-", suffix=".db", dir=folder)
     os.close(fd)
     temp = Path(name)
@@ -65,13 +89,19 @@ def checked_copy(source, destination, web_root, expected=None):
         if expected is not None and not hmac.compare_digest(actual, expected):
             raise ValueError("snapshot SHA-256 does not match")
         verified(temp)
+        if expected is not None:
+            require_standalone(temp)
+            if has_sidecar(source):
+                raise ValueError("restore requires a standalone SQLite backup with no sidecars")
         with temp.open("rb") as out:
             os.fsync(out.fileno())
+        if has_sidecar(destination):
+            raise FileExistsError("destination has an existing SQLite sidecar; choose a fresh path")
         os.link(temp, destination, follow_symlinks=False)
         return actual
     finally:
         temp.unlink(missing_ok=True)
-        for suffix in ("-journal", "-wal", "-shm"):
+        for suffix in SIDECAR_SUFFIXES:
             Path(str(temp) + suffix).unlink(missing_ok=True)
 
 
