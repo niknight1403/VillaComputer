@@ -7,6 +7,7 @@ import com.villacomputer.app.data.completedDiagnosticHistory
 import com.villacomputer.app.data.workerRefreshSnapshot
 import com.villacomputer.app.data.diagnosticAvailability
 import com.villacomputer.app.data.diagnosticQueueId
+import com.villacomputer.app.data.diagnosticQueueMessage
 import com.villacomputer.app.data.diagnosticReading
 import com.villacomputer.app.model.WorkerHeartbeat
 import com.villacomputer.app.model.WorkerJob
@@ -26,6 +27,14 @@ class WorkerDiagnosticResultTest {
             """{"ok":true,"id":"7","status":"queued"}""", """{"ok":true,"id":0,"status":"queued"}""",
             """{"ok":true,"id":7,"status":"completed"}""",
         )) assertThrows(IllegalStateException::class.java) { diagnosticQueueId(invalid) }
+    }
+
+    @Test fun queueNoticeDoesNotMistakeTransportFailureForAConfirmedRejection() {
+        val unknown = "Diagnose nicht bestätigt. Bitte zuerst die Auftragsliste prüfen."
+        assertEquals(unknown, diagnosticQueueMessage(Result.failure(IOException("HTTP 503: interne Antwort"))))
+        assertEquals(unknown, diagnosticQueueMessage(Result.failure(IllegalStateException("ungültige Antwort"))))
+        assertEquals(unknown, diagnosticQueueMessage(Result.success(0L)))
+        assertEquals("Diagnose #7 wartet auf einen Rechner.", diagnosticQueueMessage(Result.success(7L)))
     }
 
     @Test fun validatesMeasuredValuesAndNeverShowsInProgressOutput() {
