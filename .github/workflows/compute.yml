@@ -53,6 +53,8 @@ jobs:
           cache: gradle
       - working-directory: villacomputer/android
         run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleDebug
+      - name: Require worker status regression test report
+        run: test -s villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerStatusTest.xml
       - name: Save backend connection and layout test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -63,7 +65,7 @@ jobs:
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.BackendSyncSessionTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.ManualSyncGateTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerDiagnostic*.xml
-            villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerStatus.xml
+            villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.WorkerStatusTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.VillaComputerTest.xml
           if-no-files-found: error
           retention-days: 7
