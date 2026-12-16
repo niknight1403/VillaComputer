@@ -487,5 +487,17 @@ einer vertrauenswürdigen lokalen Git-Kopie. Ein bearbeiteter Arbeitsbaum
 beeinflusst das Ergebnis nicht. Die CI verlangt den Git-Abgleich; ohne
 `--repo` wird nur die Commit-Angabe im Manifest geprüft.
 
+Nachweis 036: [PR #59](https://github.com/niknight1403/VillaComputer/pull/59),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49787991821).
+Byteabgleich für alle 15 Paketdateien, Android-Prüfung und Offline-Emulator bestanden.
+
+## 037 – Portablen Worker aus dem geprüften Commit bauen
+
+Der CI-Build verpackt die vier vorhandenen Worker-Module aus dem exakten
+Git-Commit, nicht aus dem bearbeitbaren Arbeitsbaum. Fehlende Module oder
+symbolische Links werden abgewiesen. Das vollständige Paket erscheint erst
+nach erfolgreichem Build am Ziel, ohne vorhandene Dateien zu überschreiben.
+Der bisherige lokale Aufruf bleibt möglich, bindet das Paket aber nicht an Git.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
