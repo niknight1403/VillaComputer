@@ -27,7 +27,7 @@ jobs:
           cmp "$out/VillaComputer-site.zip" "$stage/rebuilt.zip"
           (cd "$out" && sha256sum VillaComputer-site.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
           digest="$(cut -d ' ' -f 1 "$out/SHA256SUMS")"
-          python3 -B -m scripts.verify_backend_bundle "$out/VillaComputer-site.zip" --sha256 "$digest" --revision "$GITHUB_SHA"
+          python3 -B -m scripts.verify_backend_bundle "$out/VillaComputer-site.zip" --sha256 "$digest" --revision "$GITHUB_SHA" --repo "$GITHUB_WORKSPACE"
           python3 -m zipfile -e "$out/VillaComputer-site.zip" "$stage/extracted"
           python3 -B scripts/build_worker.py "$out/VillaComputer-worker.pyz"
           python3 tests/compute.py --site "$stage/extracted/site" --worker "$out/VillaComputer-worker.pyz"

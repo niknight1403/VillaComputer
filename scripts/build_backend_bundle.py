@@ -24,7 +24,7 @@ def git(repo, *args):
     return subprocess.check_output(['git', '-C', str(repo), *args], timeout=20)
 
 
-def build(repo, revision, destination):
+def site_objects(repo, revision):
     if not re.fullmatch(r'[0-9a-f]{40}', revision):
         raise ValueError('Provide a full lowercase commit SHA.')
     if git(repo, 'cat-file', '-t', revision).strip() != b'commit':
@@ -42,6 +42,11 @@ def build(repo, revision, destination):
         sources[name] = oid.decode('ascii')
     if set(sources) != set(FILES):
         raise ValueError('A required site file is absent.')
+    return sources
+
+
+def build(repo, revision, destination):
+    sources = site_objects(repo, revision)
     fd, temp = tempfile.mkstemp(prefix='.vc-bundle-', dir=destination.parent)
     try:
         with os.fdopen(fd, 'w+b') as handle, ZipFile(handle, 'w', compression=ZIP_STORED) as archive:
