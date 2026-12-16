@@ -1,11 +1,15 @@
 package com.villacomputer.app
 
 import com.villacomputer.app.data.DiagnosticAvailability
+import com.villacomputer.app.data.completedDiagnosticHistory
+import com.villacomputer.app.data.workerRefreshSnapshot
 import com.villacomputer.app.data.diagnosticAvailability
 import com.villacomputer.app.data.diagnosticQueueId
 import com.villacomputer.app.data.diagnosticReading
 import com.villacomputer.app.model.WorkerHeartbeat
 import com.villacomputer.app.model.WorkerJob
+import com.villacomputer.app.model.WorkerStatus
+import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -68,5 +72,35 @@ class WorkerDiagnosticResultTest {
         assertEquals(DiagnosticAvailability.UNKNOWN, diagnosticAvailability(listOf(paused, unknown), 1_000L))
         assertEquals(DiagnosticAvailability.REPORTED_READY,
             diagnosticAvailability(listOf(paused, unknown.copy(paused = false)), 1_000L))
+    }
+
+    @Test fun failedWorkerRefreshRetainsOnlyPreviouslyConfirmedHistoryAndItsTimestamp() {
+        val prior = WorkerStatus(true, 1_000L, emptyList(), listOf(
+            job.copy(output = realShape), job.copy(id = 8, status = "running", output = realShape),
+            job.copy(id = 9, output = "internal diagnostic text"),
+        ))
+        val out = workerRefreshSnapshot(prior, 10, Result.failure(IOException("internal endpoint text")), 90)
+        assertSame(prior, out.status)
+        assertEquals(10L, out.receivedMs)
+        assertEquals("Worker-Status konnte nicht aktualisiert werden.", out.error)
+        assertEquals(listOf(7L), completedDiagnosticHistory(out.status).map { it.id })
+
+        val next = prior.copy(serverTime = 1_005L, jobs = emptyList())
+        val recovered = workerRefreshSnapshot(prior, 10, Result.success(next), 100)
+        assertEquals(next, recovered.status)
+        assertEquals(100L, recovered.receivedMs)
+        assertNull(recovered.error)
+    }
+
+    @Test fun deniedOrInvalidWorkerRefreshCannotRetainOldHistory() {
+        val prior = WorkerStatus(true, 1_000L, emptyList(), listOf(job.copy(output = realShape)))
+        for (error in listOf(IOException("HTTP 401: denied"), IOException("HTTP 403: denied"),
+            IllegalArgumentException("malformed worker status"))) {
+            val out = workerRefreshSnapshot(prior, 10, Result.failure(error), 90)
+            assertNull(out.status)
+            assertEquals(0L, out.receivedMs)
+            assertTrue(completedDiagnosticHistory(out.status).isEmpty())
+            assertNotNull(out.error)
+        }
     }
 }

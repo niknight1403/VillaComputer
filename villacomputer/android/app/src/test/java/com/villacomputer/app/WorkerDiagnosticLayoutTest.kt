@@ -10,7 +10,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.villacomputer.app.data.DiagnosticAvailability
 import com.villacomputer.app.model.WorkerJob
+import com.villacomputer.app.model.WorkerStatus
 import com.villacomputer.app.ui.screens.DiagnosticJobRow
+import com.villacomputer.app.ui.screens.ReadOnlyWorkerDiagnosticHistory
 import com.villacomputer.app.ui.screens.WorkerDiagnosticAvailabilityNotice
 import org.junit.Rule
 import org.junit.Test
@@ -60,5 +62,21 @@ class WorkerDiagnosticLayoutTest {
         compose.onNodeWithText("Aktuell gemeldete Rechner sind pausiert. Diagnosen warten in der Warteschlange.").assertIsDisplayed()
         compose.onNodeWithText("Ein Rechner meldet Auftragsannahme. Die Diagnose wartet bis zur Übernahme.").assertIsDisplayed()
         compose.onNodeWithText("Diagnose läuft").assertDoesNotExist()
+    }
+
+    @Test fun staleWorkerHistoryShowsOnlyMeasuredResultsAndNoWorkerActions() {
+        val raw = """{"cpu_count":4,"memory_mb":8192,"timestamp":1760000000}"""
+        val snapshot = WorkerStatus(true, 1760000000L, emptyList(), listOf(
+            WorkerJob(1, "diagnostics", "running", output = raw),
+            WorkerJob(2, "diagnostics", "completed", output = raw),
+        ))
+        compose.setContent {
+            MaterialTheme { Column(Modifier.width(280.dp)) { ReadOnlyWorkerDiagnosticHistory(snapshot) } }
+        }
+        compose.onNodeWithText("Letzte bestätigte Diagnosewerte · nicht aktuell").assertIsDisplayed()
+        compose.onNodeWithText("Diagnose #2 · Abgeschlossen").assertIsDisplayed()
+        compose.onNodeWithText("Diagnose #1", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Diagnose einreihen").assertDoesNotExist()
+        compose.onNodeWithText("Rechner einladen").assertDoesNotExist()
     }
 }
