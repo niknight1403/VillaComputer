@@ -159,7 +159,8 @@ def run(directory, shared, source_site, worker_path):
                                 timeout=40, capture_output=True, text=True, check=True)
         sha = result.stdout.strip().split()[-1]
         subprocess.run(copy_cli + [snapshot, restored_dir / 'app.db', '--web-root', site,
-                                   '--restore-sha256', sha], timeout=40, capture_output=True, check=True)
+                                   '--restore-sha256', sha, '--expire-app-sessions'],
+                       timeout=40, capture_output=True, check=True)
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             restored_target = '127.0.0.1:%d' % sock.getsockname()[1]
@@ -176,11 +177,13 @@ def run(directory, shared, source_site, worker_path):
             else:
                 raise RuntimeError('restored PHP backend did not start')
             call(review_path, expected=401, target=restored_target)
+            call(review_path, token=token, expected=401, target=restored_target)
+            assert call(review_path, token=token)['review']['report_hash'] == review['report_hash']
             restored_token = call('auth/login', dict(credentials, device_id='restore-test'),
                                   target=restored_target)['token']
             recovered = call(review_path, token=restored_token, target=restored_target)['review']
             assert recovered['report_hash'] == review['report_hash']
-            print('Restore: fresh PHP instance, admin sign-in and matching audit report hash.', flush=True)
+            print('Restore: previous app session refused on restored copy; source session and audit hash intact; fresh sign-in works.', flush=True)
         finally:
             restored_server.terminate()
             restored_server.wait(timeout=5)
