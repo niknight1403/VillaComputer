@@ -91,7 +91,7 @@ fun RunnersScreen(
                 Spacer(Modifier.height(8.dp))
                 DetailRow("Aktiver Job", runner.activeJobId.ifBlank { "Standby" })
                 DetailRow("Checkpoint", runner.checkpointId.ifBlank { "Keiner" })
-                DetailRow("Runner-Token", runner.registeredToken)
+                // Runner credentials are not part of the list or its accessibility tree.
 
                 Spacer(Modifier.height(10.dp))
                 Row(
