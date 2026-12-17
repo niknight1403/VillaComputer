@@ -665,5 +665,16 @@ den Antwortinhalt auszugeben. Bei der Registrierung wird die reservierte
 Schlüsseldatei entfernt. Fehlerhafte Antworten lösen weder neue
 Aufträge noch automatische Wiederholungen desselben Requests aus.
 
+Nachweis 052: [PR #76](https://github.com/niknight1403/VillaComputer/pull/76),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50152517648).
+65 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 053 – Abgebrochene HTTP-Antworten nicht als Erfolg werten
+
+Bricht eine Antwort vor der angekündigten Länge ab, gilt sie auch bei
+scheinbar vollständigem JSON als unvollständig. Der Worker verwirft den
+Antwortinhalt. Das gilt bei der Registrierung und der Auftragsabfrage.
+Die bereits begrenzte Wiederholung für den Versand identischer Ergebnisse bleibt bestehen.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
