@@ -676,5 +676,15 @@ scheinbar vollständigem JSON als unvollständig. Der Worker verwirft den
 Antwortinhalt. Das gilt bei der Registrierung und der Auftragsabfrage.
 Die bereits begrenzte Wiederholung für den Versand identischer Ergebnisse bleibt bestehen.
 
+Nachweis 053: [PR #77](https://github.com/niknight1403/VillaComputer/pull/77),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50175117020).
+67 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 054 – Unzuverlässige CPU-Messwerte nicht als Prozentwert melden
+
+Wenn ein verwendeter Linux-CPU-Zähler zwischen den Stichproben sinkt
+oder die Anzahl der verwendeten Zähler wechselt, entfällt der CPU-Wert.
+Eine gültige RAM-Messung wird weiterhin separat gemeldet.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

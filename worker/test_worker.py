@@ -34,6 +34,20 @@ class TestTelemetry(unittest.TestCase):
         with patch("builtins.open", side_effect=readings):
             self.assertEqual(linux_metrics(8), {"cpu_pct": 25, "available_mb": 4})
 
+    def test_cpu_counter_regression_does_not_publish_a_percentage(self):
+        for latest in ("cpu 99 0 0 150 8 0 0 0", "cpu 150 0 0 150 7 0 0 0"):
+            with self.subTest(latest=latest):
+                readings = [io.StringIO("cpu 100 0 0 100 8 0 0 0"),
+                            io.StringIO(latest), io.StringIO("MemAvailable: 4096 kB")]
+                with patch("builtins.open", side_effect=readings):
+                    self.assertEqual(linux_metrics(8), {"available_mb": 4})
+
+    def test_inconsistent_cpu_counter_width_keeps_memory_measurement(self):
+        readings = [io.StringIO("cpu 10 0 0 100"), io.StringIO("cpu 35 0 0 150 8"),
+                    io.StringIO("MemAvailable: 4096 kB")]
+        with patch("builtins.open", side_effect=readings):
+            self.assertEqual(linux_metrics(8), {"available_mb": 4})
+
     def test_optional_samples(self):
         with patch("builtins.open", side_effect=PermissionError):
             self.assertEqual(linux_metrics(8), {})
