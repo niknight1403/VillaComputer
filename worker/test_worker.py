@@ -448,6 +448,19 @@ class TestGenericJobs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid optimization audit payload"):
             worker.run({"kind": "optimization_audit", "payload": {"root": "/etc"}})
 
+    def test_missing_claim_job_is_not_an_idle_worker(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.replies = [(200, {"ok": True})]
+        with self.assertRaisesRegex(ProtocolError, "^Missing job field$"):
+            worker.work_once(["file_analysis"])
+        self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/worker/claim"])
+
+    def test_explicit_null_claim_job_keeps_worker_idle(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.replies = [(200, {"ok": True, "job": None})]
+        self.assertEqual(worker.work_once(["file_analysis"]), "idle")
+        self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/worker/claim"])
+
     def test_claim_rejects_a_bogus_job(self):
         worker = Worker(self.url, "node-1", KEY)
         for job in [dict(generic_job(), kind="shell"), dict(generic_job(), id="bad/id"),

@@ -643,5 +643,16 @@ und nicht klassifizierte Einträge verbrauchen Budget, werden aber weiterhin
 nicht gezählt oder verfolgt. Eine Überschreitung markiert das Ergebnis und
 den Zwischenstand als unvollständig.
 
+Nachweis 050: [PR #74](https://github.com/niknight1403/VillaComputer/pull/74),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50103753165).
+61 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 051 – Fehlerhafte Auftragsantwort nicht mit Leerlauf verwechseln
+
+Die Auftragsabfrage erfordert das Feld `job`. Ein explizites `null`
+heißt weiterhin, dass kein Auftrag bereitsteht. Fehlt das Feld, meldet
+der Worker einen Protokollfehler und sendet weder Folgeereignisse noch
+einen Zwischenstand.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
