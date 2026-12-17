@@ -160,22 +160,23 @@ def resolve_target(root, base=None):
     return target, base
 
 
-def _walk(path, totals, depth=0):
-    if depth > MAX_DEPTH:
+def _walk(path, totals, remaining, depth=0):
+    if depth > MAX_DEPTH or remaining[0] == 0:
         totals["truncated"] = True
         return
     try:
         with os.scandir(path) as entries:
             for entry in entries:
-                if totals["files"] + totals["dirs"] >= MAX_ENTRIES:
+                if remaining[0] == 0 or totals["files"] + totals["dirs"] >= MAX_ENTRIES:
                     totals["truncated"] = True
                     return
+                remaining[0] -= 1  # ignored entries still cost an inspection
                 try:
                     if entry.is_symlink():
                         continue  # never follow a link out of the tree
                     if entry.is_dir(follow_symlinks=False):
                         totals["dirs"] += 1
-                        _walk(entry.path, totals, depth + 1)
+                        _walk(entry.path, totals, remaining, depth + 1)
                     elif entry.is_file(follow_symlinks=False):
                         size = entry.stat(follow_symlinks=False).st_size
                         totals["files"] += 1
@@ -253,6 +254,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
         start = 0
     totals["truncated"] |= scan_incomplete
     seq = start_seq
+    remaining = [MAX_ENTRIES]  # shared by all nested scans in this attempt
     for index in range(start, len(entries)):
         if totals["files"] + totals["dirs"] >= MAX_ENTRIES:
             totals["truncated"] = True
@@ -260,7 +262,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
         item = entries[index]
         if item["kind"] == "dir":
             totals["dirs"] += 1
-            _walk(item["path"], totals)
+            _walk(item["path"], totals, remaining)
         elif item["kind"] == "file":
             totals["files"] += 1
             totals["bytes"] += item["size"]

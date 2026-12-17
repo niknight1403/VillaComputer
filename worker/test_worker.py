@@ -318,6 +318,40 @@ class TestFileAnalysis(unittest.TestCase):
         self.assertEqual(result["files"] + result["dirs"], 3)
         self.assertEqual(result["bytes"], 3)
 
+    def test_skipped_nested_entries_share_the_inspection_budget(self):
+        root = self.base / "inspected"
+        root.mkdir()
+        target = self.base / "top.txt"
+        for name, count in (("a", 2), ("b", 9)):
+            child = root / name
+            child.mkdir()
+            for index in range(count):
+                (child / f"link-{index}").symlink_to(target)
+        observed = []
+        real_scandir = os.scandir
+
+        @contextmanager
+        def scandir(path):
+            with real_scandir(path) as entries:
+                def scanned():
+                    for entry in entries:
+                        if Path(path) in (root / "a", root / "b"):
+                            observed.append(Path(path).name)
+                        yield entry
+                yield scanned()
+
+        saved = []
+        with patch.object(os, "scandir", side_effect=scandir), patch(
+            f"{Worker.__module__}.MAX_ENTRIES", 3
+        ):
+            result = analyze_files("inspected", base=str(self.base),
+                                   on_checkpoint=lambda seq, data: saved.append(data))
+        # Two skips in a, then one in b and one lookahead to discover truncation.
+        self.assertEqual(observed, ["a", "a", "b", "b"])
+        self.assertTrue(result["truncated"])
+        self.assertTrue(saved[-1]["totals"]["truncated"])
+        self.assertEqual((result["files"], result["dirs"], result["bytes"]), (0, 2, 0))
+
     def test_checkpoints_allow_a_real_resume(self):
         seen = []
         analyze_files(".", base=str(self.base), on_checkpoint=lambda seq, data: seen.append((seq, data)))

@@ -632,5 +632,16 @@ zwischen Unterordnern und späteren Nachbareinträgen geteilt. Ein begrenzter
 Bestand wird als unvollständig markiert. Zu große alte Zwischenstände werden
 nicht als gültiger Zählbeginn übernommen.
 
+Nachweis 049: [PR #73](https://github.com/niknight1403/VillaComputer/pull/73),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50078745844).
+60 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 050 – Auch übersprungene Einträge bei Unterordnern begrenzen
+
+Unterordner teilen pro Prüfversuch ein Inspektionsbudget. Symbolische Links
+und nicht klassifizierte Einträge verbrauchen Budget, werden aber weiterhin
+nicht gezählt oder verfolgt. Eine Überschreitung markiert das Ergebnis und
+den Zwischenstand als unvollständig.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
