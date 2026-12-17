@@ -2,6 +2,7 @@
 import argparse
 import errno
 import getpass
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -205,7 +206,8 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
 
     Resumption unit is one top-level entry: entries are sorted, the checkpoint
     records how many are finished plus the running totals, so a restarted job
-    continues instead of recounting. A crash inside one entry re-walks that
+    continues instead of recounting. A changed top-level inventory or an
+    old checkpoint restarts the count. A crash inside one entry re-walks that
     entry only. Nothing is written and nothing outside the base is touched.
     """
     target, base = resolve_target(root, base)
@@ -222,18 +224,28 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
                                     "size": entry.stat(follow_symlinks=False).st_size})
             except OSError:
                 continue
-    # A deterministic order is what makes an index-based resume correct.
     entries.sort(key=lambda item: item["name"])
+    relative_root = os.path.relpath(target, base) if target != base else "."
+    # No raw names or absolute paths leave the worker in the checkpoint.
+    identity = hashlib.sha256(json.dumps(
+        [relative_root, [[item["name"], item["kind"], item["size"]] for item in entries]],
+        ensure_ascii=True, separators=(",", ":"),
+    ).encode("ascii")).hexdigest()
     state = resume_from if isinstance(resume_from, dict) else {}
-    start = state.get("next_index", 0)
-    if type(start) is not int or start < 0 or start > len(entries):
-        start = 0
+    start = state.get("next_index")
     totals = {"files": 0, "dirs": 0, "bytes": 0, "truncated": False}
     saved = state.get("totals")
-    if isinstance(saved, dict):
-        for key in totals:
-            if type(saved.get(key)) is type(totals[key]):
-                totals[key] = saved[key]
+    if (
+        state.get("inventory_sha256") == identity
+        and type(start) is int and 0 < start <= len(entries)
+        and isinstance(saved, dict)
+        and all(type(saved.get(key)) is int and saved[key] >= 0 for key in ("files", "dirs", "bytes"))
+        and type(saved.get("truncated")) is bool
+        and saved["files"] + saved["dirs"] >= start
+    ):
+        totals = {key: saved[key] for key in totals}
+    else:
+        start = 0
     seq = start_seq
     for index in range(start, len(entries)):
         item = entries[index]
@@ -245,9 +257,9 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
             totals["bytes"] += item["size"]
         if on_checkpoint is not None:
             seq += 1
-            on_checkpoint(seq, {"next_index": index + 1, "totals": dict(totals)})
+            on_checkpoint(seq, {"next_index": index + 1, "totals": dict(totals), "inventory_sha256": identity})
     return {
-        "root": os.path.relpath(target, base) if target != base else ".",
+        "root": relative_root,
         "files": totals["files"],
         "dirs": totals["dirs"],
         "bytes": totals["bytes"],

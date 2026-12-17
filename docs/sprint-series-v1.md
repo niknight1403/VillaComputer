@@ -576,5 +576,17 @@ der Server nur die letzten N Einträge zurückgibt und die Liste gleich lang
 bleibt. Bei abgeschaltetem Live-Modus wird die Leseposition nicht durch
 diese Aktualisierung übersprungen.
 
+Nachweis 044: [PR #68](https://github.com/niknight1403/VillaComputer/pull/68),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49977454998).
+Android, Backend und Offline-Emulator bestanden; Test- und Emulatorarchive separat geprüft.
+
+## 045 – Dateianalyse nach ungültigem Zwischenstand korrekt neu zählen
+
+Die Wiederaufnahme bindet den Index und die Zwischenzahlen an einen Hash der
+sortierten obersten Einträge (Name, Art, Dateigröße) im gewählten Ordner.
+Ändert sich diese Übersicht oder ist der Zwischenstand unplausibel, wird neu
+gezählt. Neue Zwischenstände behalten fortlaufende Sequenznummern. Der Hash
+bestätigt keine unveränderten Inhalte tieferer Unterordner.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
