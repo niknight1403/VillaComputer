@@ -243,6 +243,35 @@ class TestFileAnalysis(unittest.TestCase):
         self.assertEqual(later, [2, 3])         # only the two remaining entries were walked
 
 
+    def test_inventory_change_restarts_checkpoint_without_reusing_old_totals(self):
+        seen = []
+        analyze_files(".", base=str(self.base), on_checkpoint=lambda seq, data: seen.append((seq, data)))
+        first_seq, first_state = seen[0]
+        self.assertRegex(first_state["inventory_sha256"], r"^[0-9a-f]{64}$")
+        (self.base / "!inserted.txt").write_bytes(b"added")
+        later = []
+        resumed = analyze_files(".", base=str(self.base), resume_from=first_state, start_seq=first_seq,
+                                on_checkpoint=lambda seq, data: later.append((seq, data)))
+        self.assertEqual(resumed, analyze_files(".", base=str(self.base)))
+        self.assertEqual(later[0][0], first_seq + 1)
+        self.assertEqual(later[0][1]["next_index"], 1)
+        self.assertNotEqual(later[0][1]["inventory_sha256"], first_state["inventory_sha256"])
+
+    def test_invalid_or_legacy_checkpoint_cannot_carry_totals_into_a_restart(self):
+        seen = []
+        expected = analyze_files(".", base=str(self.base), on_checkpoint=lambda seq, data: seen.append(data))
+        state = seen[0]
+        cases = [
+            {"next_index": state["next_index"], "totals": state["totals"]},
+            {**state, "next_index": 0},
+            {**state, "next_index": 999},
+            {**state, "totals": {**state["totals"], "bytes": -1}},
+        ]
+        for candidate in cases:
+            with self.subTest(candidate=candidate):
+                self.assertEqual(analyze_files(".", base=str(self.base), resume_from=candidate), expected)
+
+
 class TestGenericJobs(unittest.TestCase):
     def setUp(self):
         server = self.server = HTTPServer(("127.0.0.1", 0), Handler)

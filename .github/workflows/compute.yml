@@ -14,7 +14,7 @@ jobs:
           diff -qr --exclude=data --exclude=tests villacomputer/backend/{site,work}
           find villacomputer/backend/site -name '*.php' -print0 | xargs -0 -n1 php -l
           bash villacomputer/backend/work/tests/run_all.sh
-          python3 -B -m unittest discover -s worker
+          python3 -B -m unittest discover -s worker -v
           python3 -B -m unittest discover -s tests -p 'test_*.py' -v
           python3 tests/compute.py
       - name: Verify the exact packaged PHP site
