@@ -134,6 +134,23 @@ class TestWorker(unittest.TestCase):
                 self.assertIs(type(output[field]), int)
                 self.assertTrue(0 <= output[field] <= limit)
 
+    def test_legacy_result_is_redelivered_unchanged_after_gateway_failure(self):
+        outcome = self.invoke([(200, {"ok": True, "job": JOB}), (503, {}), (200, {"ok": True})])
+        self.assertIn("completed diagnostics", outcome.stdout)
+        heartbeat, first, second = self.server.requests
+        self.assertEqual(heartbeat[0], "/api/v1/compute/heartbeat")
+        self.assertEqual(first[0], "/api/v1/compute/result")
+        self.assertEqual(first, second)
+
+    def test_legacy_result_delivery_is_bounded_and_never_retries_heartbeat(self):
+        outcome = self.invoke([(200, {"ok": True, "job": JOB}), (502, {}), (504, {})], expected=1)
+        self.assertNotIn("completed diagnostics", outcome.stdout)
+        self.assertEqual(len(self.server.requests), 3)
+        self.assertEqual(self.server.requests[1], self.server.requests[2])
+        self.server.requests.clear()
+        self.invoke([(503, {})], expected=1)
+        self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/compute/heartbeat"])
+
     def test_idle(self):
         self.invoke([(200, {"ok": True, "job": None})])
         self.assertEqual(len(self.server.requests), 1)
@@ -152,6 +169,7 @@ class TestWorker(unittest.TestCase):
 
     def test_result_rejected(self):
         self.invoke([(200, {"ok": True, "job": JOB}), (409, {})], expected=1)
+        self.assertEqual(len(self.server.requests), 2)
 
     def test_configuration(self):
         for origin in ["https://example.org", "http://localhost:8000/", "http://[::1]"]:

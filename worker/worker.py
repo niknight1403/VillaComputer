@@ -293,6 +293,8 @@ class Worker:
                          {"Authorization": "Bearer " + self.key,
                           "Content-Type": "application/json"})
             response = conn.getresponse()
+            if action == "result" and response.status in (502, 503, 504):
+                raise TemporaryResponseError(f"{action} HTTP {response.status}")
             if not 200 <= response.status < 300 or (action == "enroll" and response.status != 201):
                 raise ProtocolError(f"{action} HTTP {response.status}")
             data = response.read(65537)
@@ -341,7 +343,14 @@ class Worker:
         # No shell, user-supplied arguments, paths or executable payloads.
         output = json.dumps({**measurements, "platform": sys.platform,
                              "timestamp": int(time.time())})
-        self.post("result", id=job["id"], lease=job["lease"], output=output)
+        result = {"id": job["id"], "lease": job["lease"], "output": output}
+        try:
+            self.post("result", **result)
+        except (TemporaryResponseError, TimeoutError, ConnectionError, http.client.IncompleteRead):
+            # The server accepts an identical result for the same lease.
+            # Do not repeat the heartbeat or take new measurements.
+            time.sleep(1)
+            self.post("result", **result)
         return f"completed diagnostics {job['id']}"
 
 

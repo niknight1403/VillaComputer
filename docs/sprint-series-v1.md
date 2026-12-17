@@ -588,5 +588,16 @@ sortierten obersten Einträge (Name, Art, Dateigröße) im gewählten Ordner.
 gezählt. Neue Zwischenstände behalten fortlaufende Sequenznummern. Der Hash
 bestätigt keine unveränderten Inhalte tieferer Unterordner.
 
+Nachweis 045: [PR #69](https://github.com/niknight1403/VillaComputer/pull/69),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49993914476).
+53 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 046 – Diagnoseergebnis bei kurzer Verbindungsstörung erneut zustellen
+
+Nur das bereits ermittelte Ergebnis kann nach einem vorübergehenden
+Transport- oder Gatewayfehler einmal unverändert erneut gesendet werden.
+Es wird kein zweiter Auftrag angenommen und keine neue Messung ausgelöst.
+Serverseitige Ablehnungen bleiben Fehler und werden nicht erneut gesendet.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
