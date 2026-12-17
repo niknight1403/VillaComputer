@@ -1,4 +1,5 @@
 """Exercise the CLI against a local HTTP server without external dependencies."""
+import errno
 import io
 import json
 import os
@@ -402,6 +403,30 @@ class TestGenericJobs(unittest.TestCase):
         self.assertIs(finished["ok"], False)
         self.assertEqual(finished["error_class"], "fatal")
         self.assertIn("FileNotFoundError", finished["error_message"])
+
+    def test_local_job_failure_omits_absolute_path_but_preserves_retry_class(self):
+        worker = Worker(self.url, "node-1", KEY)
+        private_path = str(self.base / "local-private-project")
+        for kind, operation, err, error_class in (
+            ("file_analysis", "analyze_files", errno.EACCES, "fatal"),
+            ("optimization_audit", "audit_resources", errno.EBUSY, "transient"),
+        ):
+            with self.subTest(kind=kind):
+                job = dict(generic_job(), kind=kind, payload={})
+                self.server.requests.clear()
+                self.server.replies = [(200, {"ok": True, "job": job}),
+                                       (200, {"ok": True}), (200, {"ok": True})]
+                with patch.dict(os.environ, {"VC_WORKSPACE": str(self.base)}), \
+                     patch(f"{Worker.__module__}.{operation}",
+                           side_effect=OSError(err, "local-only diagnostic", private_path)):
+                    self.assertEqual(worker.work_once([kind]), "failed job-1")
+                self.assertEqual(len(self.server.requests), 3)
+                finished = self.server.requests[-1][2]
+                self.assertIs(finished["ok"], False)
+                self.assertEqual(finished["error_class"], error_class)
+                self.assertNotIn(private_path, finished["error_message"])
+                self.assertNotIn("local-only diagnostic", finished["error_message"])
+                self.assertTrue(finished["error_message"].endswith(errno.errorcode[err]))
 
     def test_cli_refuses_a_kind_it_cannot_execute(self):
         server = self.server
