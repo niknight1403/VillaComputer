@@ -215,7 +215,10 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
     entries = []
     scan_incomplete = False
     with os.scandir(target) as scan:
-        for entry in scan:
+        for scanned, entry in enumerate(scan):
+            if scanned >= MAX_ENTRIES:
+                scan_incomplete = True
+                break
             try:
                 if entry.is_symlink():
                     continue  # never follow a link out of the tree
@@ -243,7 +246,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
         and isinstance(saved, dict)
         and all(type(saved.get(key)) is int and saved[key] >= 0 for key in ("files", "dirs", "bytes"))
         and type(saved.get("truncated")) is bool
-        and saved["files"] + saved["dirs"] >= start
+        and start <= saved["files"] + saved["dirs"] <= MAX_ENTRIES
     ):
         totals = {key: saved[key] for key in totals}
     else:
@@ -251,6 +254,9 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
     totals["truncated"] |= scan_incomplete
     seq = start_seq
     for index in range(start, len(entries)):
+        if totals["files"] + totals["dirs"] >= MAX_ENTRIES:
+            totals["truncated"] = True
+            break
         item = entries[index]
         if item["kind"] == "dir":
             totals["dirs"] += 1

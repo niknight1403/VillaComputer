@@ -295,6 +295,29 @@ class TestFileAnalysis(unittest.TestCase):
         self.assertEqual(result["files"], before["files"] - 2)
         self.assertEqual(result["bytes"], before["bytes"] - 2 * len(b"not measured"))
 
+    def test_flat_inventory_never_counts_past_global_entry_limit(self):
+        for index in range(10):
+            (self.base / f"extra-{index}").write_bytes(b"x")
+        with patch(f"{Worker.__module__}.MAX_ENTRIES", 3):
+            result = analyze_files(".", base=str(self.base))
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["entries"], 3)
+        self.assertEqual(result["files"] + result["dirs"], 3)
+
+    def test_nested_inventory_shares_global_entry_limit_with_later_siblings(self):
+        root = self.base / "capped"
+        root.mkdir()
+        nested = root / "first"
+        nested.mkdir()
+        (nested / "one").write_bytes(b"1")
+        (nested / "two").write_bytes(b"22")
+        (root / "last").write_bytes(b"12345")
+        with patch(f"{Worker.__module__}.MAX_ENTRIES", 3):
+            result = analyze_files("capped", base=str(self.base))
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["files"] + result["dirs"], 3)
+        self.assertEqual(result["bytes"], 3)
+
     def test_checkpoints_allow_a_real_resume(self):
         seen = []
         analyze_files(".", base=str(self.base), on_checkpoint=lambda seq, data: seen.append((seq, data)))
