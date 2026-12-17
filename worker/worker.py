@@ -459,7 +459,13 @@ class Worker:
             result = self.run(job)
         except Exception as error:  # noqa: BLE001 - classified, never hidden
             transient = isinstance(error, OSError) and error.errno in TRANSIENT_ERRNOS
-            message = f"{type(error).__name__}: {error}"[:480]
+            if job["kind"] in {"file_analysis", "optimization_audit"} and isinstance(error, OSError):
+                # OS exceptions may include private absolute paths or device names.
+                # Preserve retry classification and a useful code without publishing raw text.
+                code = errno.errorcode.get(error.errno, "WORKSPACE_IO_ERROR")
+                message = f"{type(error).__name__}: {code}"
+            else:
+                message = f"{type(error).__name__}: {error}"[:480]
             self.event(job_id, "fail-" + secrets.token_hex(8), "finished", ok=False,
                        error_class="transient" if transient else "fatal",
                        error_message=message)

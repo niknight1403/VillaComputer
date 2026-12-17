@@ -599,5 +599,16 @@ Transport- oder Gatewayfehler einmal unverändert erneut gesendet werden.
 Es wird kein zweiter Auftrag angenommen und keine neue Messung ausgelöst.
 Serverseitige Ablehnungen bleiben Fehler und werden nicht erneut gesendet.
 
+Nachweis 046: [PR #70](https://github.com/niknight1403/VillaComputer/pull/70),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50012359259).
+55 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 047 – Private Gerätepfade aus Fehlerberichten fernhalten
+
+Dateianalysen und Optimierungsprüfungen melden bei einem Betriebssystemfehler
+nur einen standardisierten Fehlercode. Lokale absolute Pfade und freie
+Fehlertexte werden nicht zum Server gesendet. Die Einstufung für spätere
+Wiederholungen bleibt unverändert.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
