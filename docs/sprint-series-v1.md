@@ -654,5 +654,16 @@ heißt weiterhin, dass kein Auftrag bereitsteht. Fehlt das Feld, meldet
 der Worker einen Protokollfehler und sendet weder Folgeereignisse noch
 einen Zwischenstand.
 
+Nachweis 051: [PR #75](https://github.com/niknight1403/VillaComputer/pull/75),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50128712911).
+63 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 052 – Defekte Serverantworten eindeutig melden
+
+Nicht lesbare JSON-Antworten werden als Protokollfehler gemeldet, ohne
+den Antwortinhalt auszugeben. Bei der Registrierung wird die reservierte
+Schlüsseldatei entfernt. Fehlerhafte Antworten lösen weder neue
+Aufträge noch automatische Wiederholungen desselben Requests aus.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

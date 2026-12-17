@@ -24,6 +24,13 @@ class TemporaryResponseError(ProtocolError):
     """The backend or its gateway is temporarily unavailable."""
 
 
+def decode_server_json(data):
+    try:
+        return json.loads(data)
+    except (ValueError, RecursionError):
+        raise ProtocolError("Invalid server JSON response") from None
+
+
 def parse_origin(value):
     if not re.fullmatch(r"https?://[A-Za-z0-9.\[\]:_-]+/?", value):
         raise ValueError("VC_BASE_URL must be an HTTP(S) origin")
@@ -311,7 +318,7 @@ class Worker:
             data = response.read(65537)
             if len(data) > 65536:
                 raise ProtocolError("Response too large")
-            reply = json.loads(data)
+            reply = decode_server_json(data)
             if not isinstance(reply, dict) or reply.get("ok") is not True:
                 raise ProtocolError(f"{action} rejected")
             return reply
@@ -383,7 +390,7 @@ class Worker:
             data = response.read(65537)
             if len(data) > 65536:
                 raise ProtocolError("Response too large")
-            reply = json.loads(data)
+            reply = decode_server_json(data)
             if not isinstance(reply, dict) or reply.get("ok") is not True:
                 raise ProtocolError(f"{path} rejected")
             return reply

@@ -54,7 +54,7 @@ class Handler(BaseHTTPRequestHandler):
         if status == 307:
             self.send_header("Location", "/redirect")
         self.end_headers()
-        self.wfile.write(json.dumps(response).encode())
+        self.wfile.write(response if isinstance(response, bytes) else json.dumps(response).encode())
 
 
 class TestWorker(unittest.TestCase):
@@ -86,6 +86,16 @@ class TestWorker(unittest.TestCase):
             self.assertNotIn(secret, result.stdout + result.stderr)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result
+
+    @unittest.skipUnless(os.name == "posix", "POSIX key files")
+    def test_malformed_enrollment_reply_is_not_a_credential_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "key"
+            r = self.invoke([(201, b"<html>fixture marker</html>")],
+                            expected=1, mode="--enroll", key_file=path)
+            self.assertEqual(r.stderr.strip(), "Worker setup failed: Invalid server JSON response")
+            self.assertFalse(path.exists())
+            self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/compute/enroll"])
 
     @unittest.skipUnless(os.name == "posix", "POSIX key files")
     def test_enrollment_then_poll(self):
@@ -460,6 +470,15 @@ class TestGenericJobs(unittest.TestCase):
         self.server.replies = [(200, {"ok": True, "job": None})]
         self.assertEqual(worker.work_once(["file_analysis"]), "idle")
         self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/worker/claim"])
+
+    def test_malformed_generic_reply_reports_protocol_error_without_body(self):
+        worker = Worker(self.url, "node-1", KEY)
+        for raw in (b"<html>fixture marker</html>", bytes([255, 254, 1])):
+            with self.subTest(raw=raw):
+                self.server.replies = [(200, raw)]
+                with self.assertRaisesRegex(ProtocolError, "^Invalid server JSON response$"):
+                    worker.work_once(["file_analysis"])
+        self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/worker/claim"] * 2)
 
     def test_claim_rejects_a_bogus_job(self):
         worker = Worker(self.url, "node-1", KEY)
