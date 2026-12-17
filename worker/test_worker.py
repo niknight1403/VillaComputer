@@ -9,7 +9,8 @@ import sys
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from contextlib import contextmanager
+from unittest.mock import Mock, patch
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from secrets import token_hex
 
@@ -246,6 +247,53 @@ class TestFileAnalysis(unittest.TestCase):
             link.unlink()
             (outside / "secret.txt").unlink()
             outside.rmdir()
+
+    def test_inaccessible_subdirectory_marks_inventory_and_checkpoint_partial(self):
+        unreadable = self.base / "unavailable"
+        unreadable.mkdir()
+        (unreadable / "not-counted.txt").write_bytes(b"hidden")
+        real_scandir = os.scandir
+
+        def scandir(path):
+            if Path(path) == unreadable:
+                raise PermissionError(errno.EACCES, "test failure", str(path))
+            return real_scandir(path)
+
+        saved = []
+        with patch.object(os, "scandir", side_effect=scandir):
+            result = analyze_files(".", base=str(self.base),
+                                   on_checkpoint=lambda seq, data: saved.append(data))
+        self.assertTrue(result["truncated"])
+        self.assertTrue(saved[-1]["totals"]["truncated"])
+        self.assertNotIn(str(unreadable), json.dumps(result))
+
+    def test_unreadable_file_stat_is_not_counted_and_marks_partial(self):
+        missing_stat = self.base / "transient.txt"
+        missing_stat.write_bytes(b"not measured")
+        nested = self.base / "subdirectory"
+        nested.mkdir()
+        (nested / missing_stat.name).write_bytes(b"not measured")
+        before = analyze_files(".", base=str(self.base))
+        real_scandir = os.scandir
+
+        @contextmanager
+        def scandir(path):
+            with real_scandir(path) as entries:
+                def scanned():
+                    for entry in entries:
+                        if entry.name == missing_stat.name:
+                            proxy = Mock(wraps=entry)
+                            proxy.stat.side_effect = OSError(errno.EIO, "test failure", entry.path)
+                            yield proxy
+                        else:
+                            yield entry
+                yield scanned()
+
+        with patch.object(os, "scandir", side_effect=scandir):
+            result = analyze_files(".", base=str(self.base))
+        self.assertTrue(result["truncated"])
+        self.assertEqual(result["files"], before["files"] - 2)
+        self.assertEqual(result["bytes"], before["bytes"] - 2 * len(b"not measured"))
 
     def test_checkpoints_allow_a_real_resume(self):
         seen = []

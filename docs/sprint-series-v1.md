@@ -610,5 +610,16 @@ nur einen standardisierten Fehlercode. Lokale absolute Pfade und freie
 Fehlertexte werden nicht zum Server gesendet. Die Einstufung für spätere
 Wiederholungen bleibt unverändert.
 
+Nachweis 047: [PR #71](https://github.com/niknight1403/VillaComputer/pull/71),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50033745180).
+56 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 048 – Unvollständige Dateiübersicht ehrlich kennzeichnen
+
+Wenn Einträge während der Bestandsaufnahme nicht gemessen werden können,
+wird das Ergebnis als unvollständig markiert. Nicht gemessene Dateien
+werden weder als Dateien noch als Bytes gezählt. Der Zwischenstand bewahrt
+die Markierung; Fehlermeldungen enthalten keine lokalen Dateipfade.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
