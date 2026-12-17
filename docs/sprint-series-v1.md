@@ -621,5 +621,16 @@ wird das Ergebnis als unvollständig markiert. Nicht gemessene Dateien
 werden weder als Dateien noch als Bytes gezählt. Der Zwischenstand bewahrt
 die Markierung; Fehlermeldungen enthalten keine lokalen Dateipfade.
 
+Nachweis 048: [PR #72](https://github.com/niknight1403/VillaComputer/pull/72),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50054981179).
+58 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 049 – Dateianalyse auch bei großen Wurzelordnern begrenzen
+
+Das bestehende Eintragslimit gilt auch für die Wurzelebene und wird
+zwischen Unterordnern und späteren Nachbareinträgen geteilt. Ein begrenzter
+Bestand wird als unvollständig markiert. Zu große alte Zwischenstände werden
+nicht als gültiger Zählbeginn übernommen.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
