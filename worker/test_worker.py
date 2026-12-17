@@ -1,5 +1,6 @@
 """Exercise the CLI against a local HTTP server without external dependencies."""
 import errno
+import http.client
 import io
 import json
 import os
@@ -53,8 +54,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         if status == 307:
             self.send_header("Location", "/redirect")
+        data = response if isinstance(response, bytes) else json.dumps(response).encode()
+        extra = getattr(self.server, "response_length_extra", None)
+        if extra is not None:
+            self.send_header("Content-Length", str(len(data) + extra))
         self.end_headers()
-        self.wfile.write(response if isinstance(response, bytes) else json.dumps(response).encode())
+        self.wfile.write(data)
 
 
 class TestWorker(unittest.TestCase):
@@ -94,6 +99,17 @@ class TestWorker(unittest.TestCase):
             r = self.invoke([(201, b"<html>fixture marker</html>")],
                             expected=1, mode="--enroll", key_file=path)
             self.assertEqual(r.stderr.strip(), "Worker setup failed: Invalid server JSON response")
+            self.assertFalse(path.exists())
+            self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/compute/enroll"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX key files")
+    def test_short_enrollment_reply_cannot_install_a_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "key"
+            self.server.response_length_extra = 1
+            r = self.invoke([(201, {"ok": True, "key": DEVICE_KEY})],
+                            expected=1, mode="--enroll", key_file=path)
+            self.assertEqual(r.stderr.strip(), "Worker setup failed: IncompleteRead")
             self.assertFalse(path.exists())
             self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/compute/enroll"])
 
@@ -478,6 +494,19 @@ class TestGenericJobs(unittest.TestCase):
                 self.server.replies = [(200, raw)]
                 with self.assertRaisesRegex(ProtocolError, "^Invalid server JSON response$"):
                     worker.work_once(["file_analysis"])
+        self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/worker/claim"] * 2)
+
+    def test_short_generic_reply_is_not_idle_even_if_json_is_valid(self):
+        worker = Worker(self.url, "node-1", KEY)
+        self.server.response_length_extra = 1
+        self.server.replies = [(200, {"ok": True, "job": None})]
+        with self.assertRaises(http.client.IncompleteRead) as raised:
+            worker.work_once(["file_analysis"])
+        self.assertEqual(raised.exception.partial, b"")
+        self.assertEqual(raised.exception.expected, 1)
+        self.server.response_length_extra = 0
+        self.server.replies = [(200, {"ok": True, "job": None})]
+        self.assertEqual(worker.work_once(["file_analysis"]), "idle")
         self.assertEqual([x[0] for x in self.server.requests], ["/api/v1/worker/claim"] * 2)
 
     def test_claim_rejects_a_bogus_job(self):

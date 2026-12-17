@@ -24,6 +24,17 @@ class TemporaryResponseError(ProtocolError):
     """The backend or its gateway is temporarily unavailable."""
 
 
+def read_server_json(response):
+    data = response.read(65537)
+    if len(data) > 65536:
+        raise ProtocolError("Response too large")
+    # A bounded read can return early without raising on a short Content-Length.
+    # Treat it like other incomplete reads without retaining the partial body.
+    if response.length:
+        raise http.client.IncompleteRead(b"", response.length)
+    return decode_server_json(data)
+
+
 def decode_server_json(data):
     try:
         return json.loads(data)
@@ -315,10 +326,7 @@ class Worker:
                 raise TemporaryResponseError(f"{action} HTTP {response.status}")
             if not 200 <= response.status < 300 or (action == "enroll" and response.status != 201):
                 raise ProtocolError(f"{action} HTTP {response.status}")
-            data = response.read(65537)
-            if len(data) > 65536:
-                raise ProtocolError("Response too large")
-            reply = decode_server_json(data)
+            reply = read_server_json(response)
             if not isinstance(reply, dict) or reply.get("ok") is not True:
                 raise ProtocolError(f"{action} rejected")
             return reply
@@ -387,10 +395,7 @@ class Worker:
                 raise TemporaryResponseError(f"{path} HTTP {response.status}")
             if not 200 <= response.status < 300:
                 raise ProtocolError(f"{path} HTTP {response.status}")
-            data = response.read(65537)
-            if len(data) > 65536:
-                raise ProtocolError("Response too large")
-            reply = decode_server_json(data)
+            reply = read_server_json(response)
             if not isinstance(reply, dict) or reply.get("ok") is not True:
                 raise ProtocolError(f"{path} rejected")
             return reply
