@@ -565,5 +565,16 @@ Eine geöffnete Auftragsansicht zeigt die Daten aus der aktuellen Liste, nicht
 eine gespeicherte Kopie des Auftrags. Wenn die ID in der Liste fehlt, zeigt
 Android einen Hinweis und blendet sämtliche Auftrags- und Checkpoint-Aktionen aus.
 
+Nachweis 043: [PR #67](https://github.com/niknight1403/VillaComputer/pull/67),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49961171491).
+Android, Backend und Offline-Emulator bestanden; Test- und Emulatorarchive separat geprüft.
+
+## 044 – Neuesten Log-Eintrag auch bei voller Historie anzeigen
+
+Der Android-Live-Modus reagiert auf einen neuen letzten Eintrag, auch wenn
+der Server nur die letzten N Einträge zurückgibt und die Liste gleich lang
+bleibt. Bei abgeschaltetem Live-Modus wird die Leseposition nicht durch
+diese Aktualisierung übersprungen.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
