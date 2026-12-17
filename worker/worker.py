@@ -399,7 +399,9 @@ class Worker:
         reply = self._post("/api/v1/worker/claim",
                            {"worker": self.worker, "kinds": wanted,
                             "lease_seconds": lease_seconds})
-        job = reply.get("job")
+        if "job" not in reply:
+            raise ProtocolError("Missing job field")
+        job = reply["job"]
         if job is None:
             return None
         if (not isinstance(job, dict) or job.get("kind") not in wanted
