@@ -555,5 +555,15 @@ zurückgegebenen Runner-Token. Die Übersicht und ihre TalkBack-Inhalte
 enthalten diese Zugangsdaten nicht. Registrierung und Heartbeat bleiben
 unverändert.
 
+Nachweis 042: [PR #66](https://github.com/niknight1403/VillaComputer/pull/66),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/49943415707).
+Android, Backend und Offline-Emulator bestanden; Test- und Emulatorarchive separat geprüft.
+
+## 043 – Aktionen für verschwundene Aufträge entfernen
+
+Eine geöffnete Auftragsansicht zeigt die Daten aus der aktuellen Liste, nicht
+eine gespeicherte Kopie des Auftrags. Wenn die ID in der Liste fehlt, zeigt
+Android einen Hinweis und blendet sämtliche Auftrags- und Checkpoint-Aktionen aus.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

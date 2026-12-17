@@ -30,7 +30,7 @@ fun JobsScreen(
 ) {
     val vc = LocalVillaColors.current
     var statusFilter by remember { mutableStateOf("ALLE") }
-    var selectedJob by remember { mutableStateOf<ComputeJob?>(null) }
+    var selectedJobId by remember { mutableStateOf<String?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
 
     val filters = listOf(
@@ -73,7 +73,7 @@ fun JobsScreen(
                 items(filtered, key = { it.id }) { job ->
                     JobQueueCard(
                         job = job,
-                        onClick = { selectedJob = job },
+                        onClick = { selectedJobId = job.id },
                         onAction = { act -> onJobAction(job.id, act) },
                     )
                 }
@@ -94,56 +94,12 @@ fun JobsScreen(
         }
     }
 
-    selectedJob?.let { current ->
-        val latest = jobs.firstOrNull { it.id == current.id } ?: current
+    selectedJobId?.let { jobId ->
         ModalBottomSheet(
-            onDismissRequest = { selectedJob = null },
+            onDismissRequest = { selectedJobId = null },
             containerColor = vc.graphiteSurface,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(latest.title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("${latest.id} · ${latest.jobType}", fontSize = 12.sp, color = vc.mutedText, fontFamily = FontFamily.Monospace)
-                    }
-                    StatusBadge(latest.status)
-                }
-                CompactCard {
-                    DetailRow("Priorität", latest.priority)
-                    DetailRow("Ziel-Node", latest.nodeId)
-                    DetailRow("Route / Modell", latest.routeLabel)
-                    DetailRow("Fortschritt", "${latest.progressPct} %")
-                    DetailRow("Kosten", formatEuro(latest.costEur))
-                    DetailRow("Checkpoint", latest.checkpointId.ifBlank { "Keiner" })
-                    DetailRow("Aktualisiert", formatRelativeDe(latest.updatedAt))
-                }
-                if (latest.detailNote.isNotBlank()) {
-                    Text(latest.detailNote, fontSize = 12.sp, color = vc.mutedText)
-                }
-                if (latest.checkpointId.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            onHandoffCheckpoint(latest.checkpointId, "lightning-l4-02")
-                        },
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                    ) {
-                        Icon(Icons.Rounded.SwapHoriz, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Checkpoint ${latest.checkpointId} übernehmen")
-                    }
-                }
-                JobControlButtons(job = latest, onAction = { act -> onJobAction(latest.id, act) })
-            }
+            SelectedJobContent(jobs, jobId, onJobAction, onHandoffCheckpoint)
         }
     }
 
@@ -156,6 +112,68 @@ fun JobsScreen(
                 showCreateDialog = false
             },
         )
+    }
+}
+
+@Composable
+internal fun SelectedJobContent(
+    jobs: List<ComputeJob>,
+    jobId: String,
+    onJobAction: (String, String) -> Unit,
+    onHandoffCheckpoint: (String, String) -> Unit,
+) {
+    val latest = jobs.firstOrNull { it.id == jobId }
+    val vc = LocalVillaColors.current
+    if (latest == null) {
+        Text(
+            "Dieser Job ist in der aktuellen Auftragsliste nicht mehr verfügbar.",
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+        )
+        return
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(latest.title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("${latest.id} · ${latest.jobType}", fontSize = 12.sp, color = vc.mutedText, fontFamily = FontFamily.Monospace)
+            }
+            StatusBadge(latest.status)
+        }
+        CompactCard {
+            DetailRow("Priorität", latest.priority)
+            DetailRow("Ziel-Node", latest.nodeId)
+            DetailRow("Route / Modell", latest.routeLabel)
+            DetailRow("Fortschritt", "${latest.progressPct} %")
+            DetailRow("Kosten", formatEuro(latest.costEur))
+            DetailRow("Checkpoint", latest.checkpointId.ifBlank { "Keiner" })
+            DetailRow("Aktualisiert", formatRelativeDe(latest.updatedAt))
+        }
+        if (latest.detailNote.isNotBlank()) {
+            Text(latest.detailNote, fontSize = 12.sp, color = vc.mutedText)
+        }
+        if (latest.checkpointId.isNotBlank()) {
+            OutlinedButton(
+                onClick = {
+                    onHandoffCheckpoint(latest.checkpointId, "lightning-l4-02")
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            ) {
+                Icon(Icons.Rounded.SwapHoriz, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Checkpoint ${latest.checkpointId} übernehmen")
+            }
+        }
+        JobControlButtons(job = latest, onAction = { act -> onJobAction(latest.id, act) })
     }
 }
 
