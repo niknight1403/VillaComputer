@@ -13,6 +13,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,7 +63,7 @@ fun LogsScreen(
         }
     }
 
-    LaunchedEffect(filteredLogs.size, autoScroll) {
+    LaunchedEffect(filteredLogs.size, filteredLogs.lastOrNull(), autoScroll) {
         if (autoScroll && filteredLogs.isNotEmpty()) {
             listState.animateScrollToItem(filteredLogs.lastIndex)
         }
@@ -112,6 +115,7 @@ fun LogsScreen(
                     Text("Live", fontSize = 11.sp, color = vc.mutedText)
                     Spacer(Modifier.width(4.dp))
                     Switch(
+                        modifier = Modifier.semantics { contentDescription = "Neue Log-Einträge automatisch anzeigen" },
                         checked = autoScroll,
                         onCheckedChange = { autoScroll = it },
                     )
@@ -136,7 +140,7 @@ fun LogsScreen(
 
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("logEntries"),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
