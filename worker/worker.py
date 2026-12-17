@@ -177,12 +177,13 @@ def _walk(path, totals, depth=0):
                         totals["dirs"] += 1
                         _walk(entry.path, totals, depth + 1)
                     elif entry.is_file(follow_symlinks=False):
+                        size = entry.stat(follow_symlinks=False).st_size
                         totals["files"] += 1
-                        totals["bytes"] += entry.stat(follow_symlinks=False).st_size
+                        totals["bytes"] += size
                 except OSError:
-                    continue
+                    totals["truncated"] = True
     except OSError:
-        return
+        totals["truncated"] = True
 
 
 # Fixed names only. Never read project metadata, scripts or credentials.
@@ -212,6 +213,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
     """
     target, base = resolve_target(root, base)
     entries = []
+    scan_incomplete = False
     with os.scandir(target) as scan:
         for entry in scan:
             try:
@@ -223,7 +225,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
                     entries.append({"name": entry.name, "path": entry.path, "kind": "file",
                                     "size": entry.stat(follow_symlinks=False).st_size})
             except OSError:
-                continue
+                scan_incomplete = True
     entries.sort(key=lambda item: item["name"])
     relative_root = os.path.relpath(target, base) if target != base else "."
     # No raw names or absolute paths leave the worker in the checkpoint.
@@ -246,6 +248,7 @@ def analyze_files(root, base=None, resume_from=None, start_seq=0, on_checkpoint=
         totals = {key: saved[key] for key in totals}
     else:
         start = 0
+    totals["truncated"] |= scan_incomplete
     seq = start_seq
     for index in range(start, len(entries)):
         item = entries[index]
