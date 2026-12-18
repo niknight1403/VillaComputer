@@ -7,6 +7,7 @@ on:
       - 'components/**'
       - 'tests/mobile-smoke.cjs'
       - 'package.json'
+      - '.eslintrc.json'
       - 'RELEASE_GATE.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/mobile-ui.yml'
@@ -17,6 +18,7 @@ on:
       - 'components/**'
       - 'tests/mobile-smoke.cjs'
       - 'package.json'
+      - '.eslintrc.json'
       - 'RELEASE_GATE.json'
       - 'pnpm-lock.yaml'
       - '.github/workflows/mobile-ui.yml'
@@ -31,13 +33,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with:
-          version: 9
+          version: 9.15.9
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec tsc --noEmit
+      - run: pnpm lint
       - run: pnpm build
       - name: Install isolated browser test dependency
         run: |
