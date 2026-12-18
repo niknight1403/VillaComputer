@@ -84,18 +84,20 @@ def cpu_ticks():
     ticks = [int(value) for value in fields[1:9]]
     if min(ticks) < 0:
         raise ValueError("Invalid CPU counters")
-    return sum(ticks), sum(ticks[3:5])  # total, idle including iowait
+    return ticks
 
 
 def linux_metrics(memory_mb):
     metrics = {}
     try:
-        total, idle = cpu_ticks()
+        first = cpu_ticks()
         time.sleep(0.1)  # Provide a sample even on the first heartbeat or --once.
-        end_total, end_idle = cpu_ticks()
-        elapsed, waiting = end_total - total, end_idle - idle
-        if elapsed > 0 and 0 <= waiting <= elapsed:
-            metrics["cpu_pct"] = round(100 * (elapsed - waiting) / elapsed)
+        latest = cpu_ticks()
+        if len(first) == len(latest):
+            delta = [end - start for start, end in zip(first, latest)]
+            if min(delta) >= 0 and (elapsed := sum(delta)) > 0:
+                waiting = sum(delta[3:5])  # idle including iowait
+                metrics["cpu_pct"] = round(100 * (elapsed - waiting) / elapsed)
     except (OSError, ValueError):
         pass
     try:
