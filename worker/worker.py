@@ -134,12 +134,16 @@ def telemetry():
 
 
 # Kinds this worker can execute. Everything else is refused, never faked.
-SUPPORTED_KINDS = ("file_analysis", "llm_inference", "optimization_audit")
+SUPPORTED_KINDS = ("file_analysis", "llm_inference", "optimization_audit",
+                   "free_route_audit", "tool_run")
 
 if __package__:
+    from . import free_routes, tool_runtime
     from .experiential import ExperientialGateway, GatewayError
     from .optimization import audit_resources
 else:
+    import free_routes
+    import tool_runtime
     from experiential import ExperientialGateway, GatewayError
     from optimization import audit_resources
 
@@ -463,6 +467,26 @@ class Worker:
             if not isinstance(payload, dict) or set(payload) - {"rules"}:
                 raise ValueError("Invalid optimization audit payload")
             return audit_resources(authorized_root(), telemetry(), payload.get("rules"))
+        if kind == "free_route_audit":
+            # Credentials stay in the worker environment. A job payload is stored
+            # in the database, so it must never be able to carry a secret.
+            payload = job.get("payload")
+            if payload not in (None, {}, []):
+                raise ValueError("free_route_audit takes no payload")
+            return free_routes.audit(os.environ.get("FREE_ROUTE_HUNTER_BASE_URL", ""),
+                                     os.environ.get("FREE_ROUTE_HUNTER_API_KEY", ""))
+        if kind == "tool_run":
+            payload = job.get("payload")
+            if payload is None or payload == []:
+                payload = {}
+            if not isinstance(payload, dict) or set(payload) - {"tool", "project"}:
+                raise ValueError("Invalid tool_run payload")
+            report = tool_runtime.run_tool(payload.get("tool"), payload.get("project", "."),
+                                           authorized_root())
+            if report.get("status") != tool_runtime.OK:
+                # An unavailable runtime or a refused path is not a completed run.
+                raise ValueError(f"TOOL_{report.get('status')}")
+            return report
         if kind != "file_analysis":
             raise ValueError("unsupported job kind")
         payload = job.get("payload")

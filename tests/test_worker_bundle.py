@@ -21,7 +21,8 @@ class WorkerBundleTest(unittest.TestCase):
                 build(first)
             with ZipFile(first) as archive:
                 self.assertCountEqual(archive.namelist(), [
-                    '__main__.py', 'experiential.py', 'optimization.py', 'route_metrics.py'])
+                    '__main__.py', 'experiential.py', 'optimization.py', 'route_metrics.py',
+                    'free_routes.py', 'tool_runtime.py'])
             run = subprocess.run([sys.executable, '-I', first, '--help'], cwd=directory,
                                  capture_output=True, check=True, text=True, timeout=10)
             self.assertIn('--enroll', run.stdout)
