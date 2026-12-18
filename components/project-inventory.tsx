@@ -5,9 +5,11 @@ import styles from '@/app/dashboard.module.css'
 
 const maxBytes = 256 * 1024
 const systems: Record<string, string> = {
-  node: 'Node.js', npm: 'npm', pnpm: 'pnpm', python: 'Python', go: 'Go',
+  node: 'Node.js', npm: 'npm', pnpm: 'pnpm', yarn: 'Yarn', bun: 'Bun', python: 'Python', go: 'Go',
   rust: 'Rust', php: 'Composer', gradle: 'Gradle', docker: 'Docker', 'app-json': 'App-Konfiguration',
 }
+
+const nodeLockfileManagers = new Set(['npm', 'pnpm', 'yarn', 'bun'])
 
 type Report = {
   files: number
@@ -42,14 +44,14 @@ function decode(source: string): Report | null {
   const project = record(raw?.project)
   if (!raw || !project || !count(raw.files) || !count(raw.dirs) ||
       typeof raw.truncated !== 'boolean' || !Array.isArray(project.detected) ||
-      project.detected.length > 10 || !project.detected.every(v =>
+      project.detected.length > Object.keys(systems).length || !project.detected.every(v =>
         typeof v === 'string' && Object.hasOwn(systems, v)) ||
       typeof project.multiple_node_lockfiles !== 'boolean' ||
       typeof project.has_readme !== 'boolean' || typeof project.has_gitignore !== 'boolean') return null
 
   const detected: string[] = project.detected
   if (new Set(detected).size !== detected.length ||
-      project.multiple_node_lockfiles !== (detected.includes('npm') && detected.includes('pnpm'))) return null
+      project.multiple_node_lockfiles !== (detected.filter(key => nodeLockfileManagers.has(key)).length > 1)) return null
 
   return {
     files: raw.files, dirs: raw.dirs, truncated: raw.truncated,
@@ -106,7 +108,7 @@ export function ProjectInventory() {
             <p>{report.files} Dateien · {report.dirs} Ordner{report.truncated ? ' (Teilstand)' : ''}</p>
             <p>{report.detected.length ? report.detected.join(' · ') : 'Keine bekannten Build-Dateien erkannt.'}</p>
             <p>README: {report.hasReadme ? 'gefunden' : 'nicht erkannt'} · Gitignore: {report.hasGitignore ? 'gefunden' : 'nicht erkannt'}</p>
-            {report.multipleLockfiles && <p>npm- und pnpm-Lockdateien erkannt. Prüfe, welche zum Projekt gehört.</p>}
+            {report.multipleLockfiles && <p>Lockdateien verschiedener Paketmanager erkannt. Prüfe, welcher zum Projekt gehört.</p>}
           </div>
           <button type="button" className={styles.installButton} onClick={() => {
             ++generation.current
