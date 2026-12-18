@@ -2,11 +2,12 @@
   "name": "primer-starter",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "pnpm@9.15.9",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "eslint app components tests/mobile-smoke.cjs next.config.ts"
   },
   "dependencies": {
     "@github/mini-throttle": "2.1.1",
@@ -22,6 +23,8 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
+    "eslint": "8.57.1",
+    "eslint-config-next": "15.5.29",
     "typescript": "^5.6.0"
   },
   "pnpm": {
