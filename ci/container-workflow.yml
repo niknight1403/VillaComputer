@@ -1,0 +1,133 @@
+# STAGED WORKFLOW — not active yet.
+#
+#
+This file is the container build workflow. GitHub only accepts a workflow
+under .github/workflows/, and the connector token used to prepare this change
+has no `workflow` scope, so it could not be placed there automatically.
+#
+To activate it, copy this file to .github/workflows/container.yml (web UI or a
+token with the `workflow` scope). Nothing else has to change.
+#
+Until then it is inert: GitHub never reads YAML outside .github/workflows/.
+
+name: Container image
+
+# Builds the API image and proves it actually serves the contract. This replaces
+# the local Docker daemon the audit environment does not have; it does not claim
+# a deployment, because nothing here reaches a host.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'scripts/start-api.sh'
+      - 'scripts/verify_container_health.py'
+      - 'villacomputer/backend/site/**'
+      - '.github/workflows/container.yml'
+  pull_request:
+    paths:
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'scripts/start-api.sh'
+      - 'scripts/verify_container_health.py'
+      - 'villacomputer/backend/site/**'
+      - '.github/workflows/container.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-verify:
+    name: Build and verify the API image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build the image with the commit baked in
+        run: |
+          set -eu
+          docker build \
+            --build-arg RAILWAY_GIT_COMMIT_SHA="$GITHUB_SHA" \
+            --tag "villacomputer-api:$GITHUB_SHA" \
+            .
+
+      - name: Start the container on a throwaway data volume
+        run: |
+          set -eu
+          data="$(mktemp -d)"
+          echo "VC_DATA_DIR_HOST=$data" >> "$GITHUB_ENV"
+          docker run --detach --name vc-api \
+            --publish 8080:80 \
+            --volume "$data:/data" \
+            "villacomputer-api:$GITHUB_SHA"
+
+      - name: Wait until the API answers
+        run: |
+          set -eu
+          for attempt in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' \
+              'http://127.0.0.1:8080/api.php?route=/api/v1/health' || true)"
+            if [ "$code" = "200" ]; then
+              echo "API answered after ${attempt}s"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "the API never answered; container log follows"
+          docker logs vc-api || true
+          exit 1
+
+      - name: Verify the real contract
+        run: |
+          set -eu
+          python3 -B scripts/verify_container_health.py \
+            http://127.0.0.1:8080 "$GITHUB_SHA"
+
+      - name: Verify the data directory really persists across a restart
+        run: |
+          set -eu
+          docker restart vc-api >/dev/null
+          for attempt in $(seq 1 60); do
+            code="$(curl -s -o /dev/null -w '%{http_code}' \
+              'http://127.0.0.1:8080/api.php?route=/api/v1/health' || true)"
+            [ "$code" = "200" ] && break
+            sleep 1
+          done
+          python3 -B scripts/verify_container_health.py \
+            http://127.0.0.1:8080 "$GITHUB_SHA"
+          test -f "$VC_DATA_DIR_HOST/villa/app.db" \
+            || { echo "the database was not written to the mounted volume"; docker logs vc-api || true; exit 1; }
+
+      - name: Show the container log
+        if: always()
+        run: docker logs vc-api || true
+
+      - name: Export the image for deployment
+        if: github.event_name != 'pull_request'
+        run: |
+          set -eu
+          docker save "villacomputer-api:$GITHUB_SHA" | gzip -1 > "villacomputer-api-$GITHUB_SHA.tar.gz"
+          ls -lh "villacomputer-api-$GITHUB_SHA.tar.gz"
+          echo "IMAGE_ARCHIVE=villacomputer-api-$GITHUB_SHA.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Save the image
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: VillaComputer-api-image
+          path: ${{ env.IMAGE_ARCHIVE }}
+          retention-days: 7
+
+      - name: Stop the container
+        if: always()
+        run: docker rm --force vc-api || true
