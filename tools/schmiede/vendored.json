@@ -1,0 +1,17 @@
+{
+  "source": "https://github.com/niknight1403/villaforge-werkzeug-schmiede",
+  "pinnedCommit": "82872f4abff2334dd23c1e0d86740264b882ca35",
+  "upstreamVersion": "1.1.0",
+  "license": "MIT",
+  "files": {
+    "src/toolsmith.js": {
+      "sha256": "c64b027ef830383355e8b73644a84a01049ab49f163f2b3b783c482fef9c053b",
+      "bytes": 3561
+    },
+    "package.json": {
+      "sha256": "c69590d68f4e03265861c01e450a3b83e3246c1171d17b146fff7d5bbb4ad9a4",
+      "bytes": 816
+    }
+  },
+  "note": "Byte-identical copy. Only `node src/toolsmith.js` is used; upstream devDependencies are not installed and not needed."
+}
