@@ -635,3 +635,99 @@ class TestGenericJobs(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("software_build", result.stderr)
         self.assertEqual(server.requests, [])
+
+
+class TestIntegratedKinds(unittest.TestCase):
+    """The two integrated kinds run through the real job protocol."""
+
+    def setUp(self):
+        server = self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{server.server_port}"
+        server.requests = []
+        thread = threading.Thread(target=server.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        (self.root / "package.json").write_text('{"name":"demo","scripts":{"test":"x"}}')
+
+    def test_tool_run_executes_the_vendored_tool(self):
+        worker = Worker(self.url, "node-1", KEY)
+        job = generic_job(kind="tool_run", payload={"tool": "inventory", "project": "."})
+        self.server.replies = [(200, {"ok": True, "job": job}), (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.root)}):
+            self.assertEqual(worker.work_once(["tool_run"]), "completed job-1")
+        finished = self.server.requests[2][2]
+        self.assertIs(finished["ok"], True)
+        self.assertEqual(finished["result"]["tool"], "inventory")
+        self.assertEqual(finished["result"]["tool_version"], "1.1.0")
+        self.assertEqual(finished["result"]["result"]["files"], ["package.json"])
+
+    def test_tool_run_refuses_a_path_outside_the_workspace(self):
+        worker = Worker(self.url, "node-1", KEY)
+        job = generic_job(kind="tool_run", payload={"tool": "inventory", "project": "/etc"})
+        self.server.replies = [(200, {"ok": True, "job": job}), (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.root)}):
+            self.assertEqual(worker.work_once(["tool_run"]), "failed job-1")
+        finished = self.server.requests[2][2]
+        self.assertIs(finished["ok"], False)
+        self.assertEqual(finished["error_class"], "fatal")
+        self.assertIn("TOOL_OUTSIDE_WORKSPACE", finished["error_message"])
+
+    def test_free_route_audit_reports_a_missing_gateway_honestly(self):
+        worker = Worker(self.url, "node-1", KEY)
+        job = generic_job(kind="free_route_audit", payload={})
+        self.server.replies = [(200, {"ok": True, "job": job}), (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.root)}):
+            os.environ.pop("FREE_ROUTE_HUNTER_BASE_URL", None)
+            self.assertEqual(worker.work_once(["free_route_audit"]), "completed job-1")
+        finished = self.server.requests[2][2]
+        self.assertIs(finished["ok"], True)
+        self.assertEqual(finished["result"]["status"], "NOT_CONFIGURED")
+
+    def test_free_route_audit_reads_the_real_catalog(self):
+        import hashlib, json as jsonlib
+        payload = {"schema_version": 1, "catalog_version": "2026-12-15",
+                   "policy": "STRICT_FREE_ONLY", "live_verified": False,
+                   "model_discovery_endpoint": "/v1/models",
+                   "inference_endpoint": "/v1/chat/completions",
+                   "routes": [{"id": "openrouter-free", "kind": "llm", "label": "OpenRouter Free",
+                               "capabilities": ["chat"], "configured_status": "configured",
+                               "execution": "cli_only", "free_only": True, "cost": 0}]}
+        canonical = jsonlib.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        body = {**payload, "revision": hashlib.sha256(canonical.encode()).hexdigest()}
+        gateway = HTTPServer(("127.0.0.1", 0), GatewayHandler)
+        gateway.replies = [body]
+        gateway.requests = []
+        thread = threading.Thread(target=gateway.serve_forever, args=(0.02,))
+        thread.start()
+        self.addCleanup(gateway.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(gateway.shutdown)
+        worker = Worker(self.url, "node-1", KEY)
+        job = generic_job(kind="free_route_audit", payload={})
+        self.server.replies = [(200, {"ok": True, "job": job}), (200, {"ok": True}), (200, {"ok": True})]
+        with patch.dict(os.environ, {"VC_WORKSPACE": str(self.root),
+                                     "FREE_ROUTE_HUNTER_BASE_URL": f"http://127.0.0.1:{gateway.server_port}"}):
+            self.assertEqual(worker.work_once(["free_route_audit"]), "completed job-1")
+        result = self.server.requests[2][2]["result"]
+        self.assertEqual(result["status"], "OK")
+        self.assertEqual(result["route_count"], 1)
+        self.assertEqual(result["routes_by_kind"], {"llm": 1})
+        self.assertEqual(gateway.requests, ["/v1/capabilities"])
+
+
+class GatewayHandler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.requests.append(self.path)
+        body = json.dumps(self.server.replies.pop(0)).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)

@@ -1,16 +1,75 @@
 {
   "schemaVersion": 1,
   "integrations": [
-    {"name":"VillaComputer PHP API","status":"PARTIAL","evidence":"Source and configured production URL exist; live availability/auth not checked."},
-    {"name":"Ollama","status":"NOT_CONFIGURED","evidence":"No validated endpoint or local service configured."},
-    {"name":"OpenRouter","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
-    {"name":"Groq","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
-    {"name":"Cerebras","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
-    {"name":"Google Gemini","status":"NOT_CONFIGURED","evidence":"Only seeded provider row; no credential or real request implementation."},
-    {"name":"Hugging Face","status":"NOT_CONFIGURED","evidence":"Seed record only; no authenticated service connection."},
-    {"name":"Google Colab / Kaggle / Lightning AI / HF Spaces","status":"NOT_CONFIGURED","evidence":"No verifiable platform connections."},
-    {"name":"GitHub","status":"NOT_CONFIGURED","evidence":"No GitHub API/client integration in inspected source."},
-    {"name":"MCP","status":"NOT_CONFIGURED","evidence":"No registry or gateway found."},
-    {"name":"Production hosting / Nginx","status":"BLOCKED","evidence":"Only template config available; effective host config inaccessible."}
+    {
+      "name": "VillaComputer PHP API",
+      "status": "PARTIAL",
+      "evidence": "Source and configured production URL exist; live availability/auth not checked."
+    },
+    {
+      "name": "Ollama",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No validated endpoint or local service configured."
+    },
+    {
+      "name": "OpenRouter",
+      "status": "NOT_CONFIGURED",
+      "evidence": "Only seeded provider row; no credential or real request implementation."
+    },
+    {
+      "name": "Groq",
+      "status": "NOT_CONFIGURED",
+      "evidence": "Only seeded provider row; no credential or real request implementation."
+    },
+    {
+      "name": "Cerebras",
+      "status": "NOT_CONFIGURED",
+      "evidence": "Only seeded provider row; no credential or real request implementation."
+    },
+    {
+      "name": "Google Gemini",
+      "status": "NOT_CONFIGURED",
+      "evidence": "Only seeded provider row; no credential or real request implementation."
+    },
+    {
+      "name": "Hugging Face",
+      "status": "NOT_CONFIGURED",
+      "evidence": "Seed record only; no authenticated service connection."
+    },
+    {
+      "name": "Google Colab / Kaggle / Lightning AI / HF Spaces",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No verifiable platform connections."
+    },
+    {
+      "name": "GitHub",
+      "status": "NOT_CONFIGURED",
+      "evidence": "No GitHub API/client integration in inspected source."
+    },
+    {
+      "name": "MCP",
+      "status": "PARTIAL",
+      "evidence": "No MCP server is connected. What exists is a real tool registry path: job kind tool_run executes only the vendored smithy catalog (inventory, json-check, git-check), confined to the workspace, with the runtime and health reported honestly."
+    },
+    {
+      "name": "Production hosting / Nginx",
+      "status": "BLOCKED",
+      "evidence": "docs/hosting.md records the verified 2026 options and the decision (Oracle Cloud Always Free A1, 2 OCPU/12 GB, 200 GB). Account creation needs the owner identity, so no host is live and no effective nginx configuration has been inspected."
+    },
+    {
+      "name": "Free Route Hunter (niknight1403/Free-Route-hunter)",
+      "status": "PARTIAL",
+      "source": "https://github.com/niknight1403/Free-Route-hunter",
+      "pinnedCommit": "af5d03c85422e6d32672c616846b0de8cd361155",
+      "evidence": "Consumed as a service, no code copied: worker/free_routes.py validates its /v1/capabilities manifest and job kind free_route_audit stores the measured result. 15 contract tests plus an end-to-end API run. No gateway is configured, so nothing is claimed to be live."
+    },
+    {
+      "name": "VillaForge Werkzeug-Schmiede (niknight1403/villaforge-werkzeug-schmiede)",
+      "status": "PARTIAL",
+      "source": "https://github.com/niknight1403/villaforge-werkzeug-schmiede",
+      "pinnedCommit": "82872f4abff2334dd23c1e0d86740264b882ca35",
+      "license": "MIT",
+      "evidence": "Byte-identical vendored copy of src/toolsmith.js and package.json (sha256 in tools/schmiede/vendored.json), executed through job kind tool_run inside VC_WORKSPACE. 9 unit tests and an end-to-end API run. Only the three read-only catalog tools are used; nothing is generated or installed."
+    }
   ]
 }

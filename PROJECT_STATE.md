@@ -155,3 +155,40 @@ unproven.
 ## Follow-up: CartPulse-inspired optimization audit (2026-12-14)
 
 Main 181715257 passed compute CI 49244300502 including Astra replay guard. See docs/cartpulse-integration-audit.md for static APK evidence and decisions. The new optimization_audit job is a read-only implementation using measured CPU/RAM/filesystem data and fixed rules; approval/apply/undo and native UI are future work. New CI pending. Experiential adapter exists but live inference remains unverified. Historical audit statements above predate this adapter. Release remains blocked.
+
+## 2026-12-18 — two repository integrations and a verified host decision
+
+**Free Route Hunter** (`niknight1403/Free-Route-hunter`, pinned `af5d03c`) is
+integrated as a service, not as copied code: `worker/free_routes.py` validates
+its `/v1/capabilities` manifest against the published schema and the job kind
+`free_route_audit` stores what was actually measured. 15 contract tests plus an
+end-to-end run through the real API (`tests/compute.py`) cover the happy path,
+every HTTP failure class, redirects, oversized and tampered manifests, and the
+honest `NOT_CONFIGURED` answer when no gateway is set. No live gateway exists, so
+no provider is claimed available.
+
+**VillaForge Werkzeug-Schmiede** (`niknight1403/villaforge-werkzeug-schmiede`,
+pinned `82872f4`, MIT) is vendored byte-identically (`tools/schmiede/`, sha256 in
+`vendored.json`) and executed through the job kind `tool_run`. The wrapper
+confines the target to `VC_WORKSPACE`, refuses traversal and unknown tool ids,
+strips worker credentials from the child environment, and reports
+`RUNTIME_MISSING` when node is absent instead of pretending the tool ran. 9 unit
+tests and an end-to-end API run.
+
+**Hosting.** `docs/hosting.md` records the verified 2026 options with their
+sources and the decision: Oracle Cloud Always Free `VM.Standard.A1.Flex`
+(2 OCPU / 12 GB, 200 GB) is the only verified option that is free forever *and*
+runs every component. Railway and Koyeb are rejected on documented evidence.
+Two limits stay open and are not glossed over: account creation needs the owner's
+identity, and no container image was built because this environment has no Docker
+daemon.
+
+### Verified in this pass
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Worker suite | `python3 -B -m unittest discover -s worker` | 99 tests, `OK` |
+| Repo Python suite | `python3 -B -m unittest discover -s tests -p 'test_*.py'` | 40 tests, `OK` |
+| End-to-end backend | `python3 tests/compute.py` | exit 0, both key modes, including the two new kinds |
+| PHP suite | `bash villacomputer/backend/work/tests/run_all.sh` | see CI |
+

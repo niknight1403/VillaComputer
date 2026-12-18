@@ -1,0 +1,22 @@
+{
+  "name": "villaforge-generator",
+  "version": "1.1.0",
+  "description": "Autonomous Generator Villa for VillaForge",
+  "main": "src/index.js",
+  "scripts": {
+    "build": "node --check src/index.js && node --check src/toolsmith.js && node --check src/live-server.js && node --check scripts/generate-tool.js && node --check tools/projekt-check.js",
+    "test": "npm run smoke && npm run test:live && node tests/project-check.js && node tests/toolsmith.js",
+    "smoke": "node tests/smoke.js",
+    "live": "node src/live-server.js",
+    "test:live": "node tests/test-live.js",
+    "tool:generate": "node scripts/generate-tool.js",
+    "toolsmith": "node src/toolsmith.js"
+  },
+  "keywords": [],
+  "author": "VillaForge",
+  "license": "MIT",
+  "devDependencies": {
+    "mocha": "^10.0.0",
+    "chai": "^4.3.0"
+  }
+}
