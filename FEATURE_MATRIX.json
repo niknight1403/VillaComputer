@@ -126,7 +126,7 @@
     {
       "id": "free-route-provider-integration",
       "status": "PARTIAL",
-      "evidence": "Experiential free-only route discovery, zero-price checks and fail-closed cost telemetry implemented; authenticated live catalogue and inference not yet verified."
+      "evidence": "Free Route Hunter gateway client (worker/free_routes.py) implements the published /v1/capabilities contract: HTTPS except loopback, no redirects, 1 MiB cap, exact schema, every route must be free_only with cost 0, revision must match the canonical hash. HTTP 401/403, 429, 5xx and redirects map to distinct statuses. Job kind free_route_audit stores the measured result. Verified by 15 contract tests and an end-to-end run through the real API (tests/compute.py). No live gateway is configured, so no provider is claimed available."
     },
     {
       "id": "zero-cost-budget-guardian",
@@ -182,6 +182,16 @@
       "id": "worker-performance-admission",
       "status": "IMPLEMENTED",
       "evidence": "Admin-only registered-worker event counts, heartbeat freshness, generic intake pause enforcement, optional pressure-based file-analysis admission. Regression tests added; CI pending. No agent orchestration or speedup claim."
+    },
+    {
+      "id": "free-route-audit-job",
+      "status": "VERIFIED",
+      "evidence": "Job kind free_route_audit: an admin queues it, an enrolled worker reads FREE_ROUTE_HUNTER_BASE_URL from its own environment (never from the stored payload), fetches and validates the manifest, and the result is persisted. Proven end to end in tests/compute.py against a real loopback gateway, including the honest NOT_CONFIGURED answer when no gateway is set."
+    },
+    {
+      "id": "tool-registry-and-smithy",
+      "status": "PARTIAL",
+      "evidence": "VillaForge tool smithy v1.1.0 vendored byte-identically (MIT, pinned commit, sha256 in tools/schmiede/vendored.json) and executed through job kind tool_run. The wrapper confines the target to VC_WORKSPACE, refuses traversal and unknown tool ids, strips worker credentials from the child environment and reports RUNTIME_MISSING when node is absent. Verified by 9 unit tests and an end-to-end API run. No tool is generated, installed or downloaded."
     }
   ]
 }
