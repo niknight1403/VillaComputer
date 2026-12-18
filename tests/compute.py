@@ -148,6 +148,84 @@ def run(directory, shared, source_site, worker_path):
         assert before_policy == call(policy_path, token=token)['policy']
         print('Autopilot: real read-only worker audit, protected review, policy unchanged.', flush=True)
 
+        # Integrated free-route audit and tool run: API -> auth -> worker -> stored result.
+        # The gateway is a real loopback server; nothing is faked.
+        import hashlib as _hashlib
+        import json as _json
+        import threading as _threading
+        from http.server import BaseHTTPRequestHandler as _Base, HTTPServer as _Server
+
+        _manifest = {
+            'schema_version': 1, 'catalog_version': '2026-12-15',
+            'policy': 'STRICT_FREE_ONLY', 'live_verified': False,
+            'model_discovery_endpoint': '/v1/models',
+            'inference_endpoint': '/v1/chat/completions',
+            'routes': [{
+                'id': 'openrouter-free', 'kind': 'llm', 'label': 'OpenRouter Free',
+                'capabilities': ['chat'], 'configured_status': 'configured',
+                'execution': 'cli_only', 'free_only': True, 'cost': 0,
+            }],
+        }
+        _canonical = _json.dumps(_manifest, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+        _body = _json.dumps({**_manifest,
+                             'revision': _hashlib.sha256(_canonical.encode()).hexdigest()}).encode()
+
+        class _Gateway(_Base):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(_body)))
+                self.end_headers()
+                self.wfile.write(_body)
+
+        gateway = _Server(('127.0.0.1', 0), _Gateway)
+        _threading.Thread(target=gateway.serve_forever, args=(0.02,), daemon=True).start()
+
+        def run_kind(job_id, kind, payload, extra_env):
+            call('jobs', dict(id=job_id, kind=kind, payload=payload, max_attempts=1), token, 201)
+            env = {
+                'PATH': os.environ['PATH'], 'PYTHONDONTWRITEBYTECODE': '1',
+                'VC_BASE_URL': 'http://' + address, 'VC_WORKER_ID': 'paired',
+                'VC_KEY_FILE': str(keyfile), 'VC_WORKSPACE': str(directory),
+            }
+            env.update(extra_env)
+            done = subprocess.run(cli + ['--once', '--kinds', kind], env=env,
+                                  capture_output=True, text=True, check=True, timeout=30)
+            assert f'completed {job_id}' in done.stdout, done.stdout + done.stderr
+            return call(f'jobs/{job_id}', token=token)['job']
+
+        unset = run_kind('integration-free-route-unset', 'free_route_audit', {}, {})
+        assert unset['state'] == 'SUCCEEDED', unset['state']
+        assert unset['result']['status'] == 'NOT_CONFIGURED', unset['result']
+        print('Free Route Hunter: no gateway configured is reported, not invented.', flush=True)
+
+        configured = run_kind('integration-free-route-audit', 'free_route_audit', {},
+                              {'FREE_ROUTE_HUNTER_BASE_URL': 'http://127.0.0.1:%d' % gateway.server_port})
+        assert configured['state'] == 'SUCCEEDED', configured['state']
+        assert configured['result']['status'] == 'OK', configured['result']
+        assert configured['result']['route_count'] == 1
+        assert configured['result']['routes_by_kind'] == {'llm': 1}
+        assert len(configured['result']['revision']) == 64
+        gateway.shutdown()
+        print('Free Route Hunter: real capability manifest validated and stored.', flush=True)
+
+        empty = run_kind('integration-tool-run-empty', 'tool_run', {'tool': 'inventory', 'project': '.'}, {})
+        assert empty['state'] == 'SUCCEEDED', empty['state']
+        assert empty['result']['result']['ok'] is False, empty['result']
+        assert empty['result']['result']['files'] == [], empty['result']
+
+        fixture = Path(directory) / 'toolfixture'
+        fixture.mkdir(mode=0o700, exist_ok=True)
+        (fixture / 'package.json').write_text('{"name":"fixture","scripts":{"build":"tsc","other":"x"}}')
+        tools = run_kind('integration-tool-run', 'tool_run', {'tool': 'inventory', 'project': 'toolfixture'}, {})
+        assert tools['state'] == 'SUCCEEDED', tools['state']
+        assert tools['result']['tool'] == 'inventory'
+        assert tools['result']['result']['files'] == ['package.json'], tools['result']
+        assert tools['result']['result']['scripts'] == ['build'], tools['result']
+        print('Tool smithy: empty workspace reported honestly, real manifest detected.', flush=True)
+
         # Rehearse on private fresh paths, never replace the running database.
         vault = Path(directory) / 'restore-rehearsal'
         vault.mkdir(mode=0o700)
