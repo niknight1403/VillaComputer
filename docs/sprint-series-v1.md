@@ -697,5 +697,18 @@ fester Dateinamen. Zwei Formate desselben Paketmanagers zählen nur einmal.
 Der lokale Web-Import zeigt die neuen Namen an und warnt erst, wenn mehrere
 Paketmanager erkannt wurden. Dateiinhalte werden für die Erkennung nicht gelesen.
 
+Nachweis 055: [PR #79](https://github.com/niknight1403/VillaComputer/pull/79),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50218817364),
+[Main-Web-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50218817333).
+71 Worker-Tests, fünf Chromium-Größen, Android und Offline-Emulator bestanden.
+
+## 056 – Keine Ressourcenwarnung durch Rundung erzeugen
+
+Der schreibgeschützte Worker-Audit rundet RAM- und Speicherwerte normalerweise
+auf zwei Stellen. Direkt oberhalb von 10 Prozent bleibt die zusätzliche
+Genauigkeit erhalten, damit ein Wert nicht fälschlich als Warnung gilt.
+Genau 10 Prozent lösen weiterhin eine Warnung aus. Es werden keine Änderungen
+automatisch ausgeführt.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

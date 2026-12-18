@@ -45,6 +45,29 @@ class TestOptimizationAudit(unittest.TestCase):
         self.assertEqual(report["metrics"], {})
         self.assertTrue(all(x["status"] == "unavailable" for x in report["evaluations"]))
 
+    def test_memory_threshold_keeps_rounded_values_from_creating_a_warning(self):
+        for total, available, expected in ((100000, 9999, "review_required"),
+                                           (100000, 10000, "review_required"),
+                                           (100000, 10001, "not_triggered")):
+            with self.subTest(available=available):
+                report = audit_resources(".", {"memory_mb": total, "available_mb": available},
+                                         ["memory_pressure"])
+                entry = report["evaluations"][0]
+                self.assertEqual(entry["status"], expected)
+                self.assertEqual(entry["value"], report["metrics"]["host_memory_available_pct"])
+                self.assertEqual("proposal" in entry, expected == "review_required")
+
+    def test_disk_threshold_uses_exact_counters_at_float_precision_limit(self):
+        total = 10**19
+        for free, status in ((total // 10, "review_required"), (total // 10 + 1, "not_triggered")):
+            with self.subTest(free=free), patch.object(shutil, "disk_usage",
+                    return_value=shutil._ntuple_diskusage(total, total-free, free)):
+                report = audit_resources(".", {}, ["disk_pressure"])
+                self.assertEqual(report["evaluations"][0]["status"], status)
+                self.assertEqual(report["metrics"]["workspace_disk_free_bytes"], free)
+                self.assertEqual(report["metrics"]["workspace_disk_free_pct"] <= 10,
+                                 status == "review_required")
+
     def test_rules_reject_untrusted_actions(self):
         for rules in ("cpu_pressure", ["delete_files"], ["cpu_pressure", "cpu_pressure"], [{}]):
             with self.subTest(rules=rules), self.assertRaises(ValueError):
