@@ -30,14 +30,24 @@ function vc_worker_performance(PDO $pdo, int $now): array {
         $fresh = (int)$row['last_seen'] > 0 && (int)$row['last_seen'] >= $now-60 &&
             (int)$row['last_seen'] <= $now;
         $cpu = $fresh && $row['cpu_pct'] !== null ? (int)$row['cpu_pct'] : null;
-        $ram = $fresh && $row['available_mb'] !== null && (int)$row['memory_mb'] > 0
-            ? round(100 * (int)$row['available_mb'] / (int)$row['memory_mb'], 2) : null;
+        $memory = (int)$row['memory_mb'];
+        $available = $row['available_mb'] === null ? null : (int)$row['available_mb'];
+        $hasMemory = $fresh && $memory > 0 && $available !== null && $available >= 0 && $available <= $memory;
+        $ram = null;
+        $memoryHigh = false;
+        if ($hasMemory) {
+            // Compare whole MiB before rounding; 10.001% must not trigger pressure.
+            $memoryHigh = $available <= intdiv($memory, 10);
+            $rate = 100.0 * $available / $memory;
+            $ram = round($rate, 2);
+            if (!$memoryHigh && $ram <= 10) $ram = $rate;
+        }
         $rows[] = [
             'worker' => $row['worker'], 'access' => $row['access'],
             'last_seen' => (int)$row['last_seen'], 'heartbeat_fresh' => $fresh,
             'paused' => (bool)$row['paused'], 'cpu_pct' => $cpu,
             'host_memory_available_pct' => $ram,
-            'reported_pressure' => (($cpu !== null && $cpu >= 90) || ($ram !== null && $ram <= 10))
+            'reported_pressure' => (($cpu !== null && $cpu >= 90) || $memoryHigh)
                 ? 'high' : (($cpu !== null && $ram !== null) ? 'not_triggered' : 'unknown'),
             'active_generic_leases' => (int)$row['active_leases'],
             'events_24h' => ['leases'=>(int)$row['leased'], 'succeeded'=>(int)$row['succeeded'],
