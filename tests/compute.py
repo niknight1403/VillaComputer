@@ -189,6 +189,9 @@ def run(directory, shared, source_site, worker_path):
                 'PATH': os.environ['PATH'], 'PYTHONDONTWRITEBYTECODE': '1',
                 'VC_BASE_URL': 'http://' + address, 'VC_WORKER_ID': 'paired',
                 'VC_KEY_FILE': str(keyfile), 'VC_WORKSPACE': str(directory),
+                # A packaged worker has no tools/ next to it, so the location is
+                # given explicitly. This is the documented deployment override.
+                'VC_SCHMIEDE_DIR': str(root / 'tools' / 'schmiede'),
             }
             env.update(extra_env)
             done = subprocess.run(cli + ['--once', '--kinds', kind], env=env,
