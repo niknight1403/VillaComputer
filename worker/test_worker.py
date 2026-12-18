@@ -255,6 +255,22 @@ class TestFileAnalysis(unittest.TestCase):
         self.assertNotIn("never-return-this", str(result))
         self.assertNotIn(".env", str(result))
 
+    def test_distinct_lockfile_managers_raise_warning(self):
+        for name in ("package.json", "npm-shrinkwrap.json", "yarn.lock"):
+            (self.base / name).write_text("never-return-this")
+        result = analyze_files(".", base=str(self.base))
+        self.assertEqual(result["project"]["detected"], ["node", "npm", "yarn"])
+        self.assertTrue(result["project"]["multiple_node_lockfiles"])
+        self.assertNotIn("never-return-this", str(result))
+
+    def test_bun_lockfile_formats_count_as_one_manager(self):
+        for name in ("bun.lock", "bun.lockb"):
+            (self.base / name).touch()
+        (self.base / "yarn.lock").symlink_to(self.base / "bun.lock")
+        result = analyze_files(".", base=str(self.base))
+        self.assertEqual(result["project"]["detected"], ["bun"])
+        self.assertFalse(result["project"]["multiple_node_lockfiles"])
+
     def test_counts_real_files(self):
         result = analyze_files(".", base=str(self.base))
         self.assertEqual(result["files"], 3)

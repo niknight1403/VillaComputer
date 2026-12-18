@@ -686,5 +686,16 @@ Wenn ein verwendeter Linux-CPU-Zähler zwischen den Stichproben sinkt
 oder die Anzahl der verwendeten Zähler wechselt, entfällt der CPU-Wert.
 Eine gültige RAM-Messung wird weiterhin separat gemeldet.
 
+Nachweis 054: [PR #78](https://github.com/niknight1403/VillaComputer/pull/78),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50194369772).
+69 Worker-Tests, Paketabgleich und Audit bestanden; Android- und Emulatorbelege separat geprüft.
+
+## 055 – Konflikte zwischen Node-Paketmanagern sichtbar machen
+
+Die Projektanalyse erkennt npm (auch Shrinkwrap), pnpm, Yarn und Bun anhand
+fester Dateinamen. Zwei Formate desselben Paketmanagers zählen nur einmal.
+Der lokale Web-Import zeigt die neuen Namen an und warnt erst, wenn mehrere
+Paketmanager erkannt wurden. Dateiinhalte werden für die Erkennung nicht gelesen.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.

@@ -12,7 +12,15 @@ with TemporaryDirectory() as d:
     before = analyze_files(".", base=d)
     for name in ("package.json", "package-lock.json", "pnpm-lock.yaml", "README.md"):
         (Path(d) / name).write_text("fixture", encoding="utf-8")
-    print(json.dumps({"empty": before, "project": analyze_files(".", base=d)}))
+    legacy = analyze_files(".", base=d)
+    for name in ("package-lock.json", "pnpm-lock.yaml"):
+        (Path(d) / name).unlink()
+    for name in ("bun.lock", "bun.lockb"):
+        (Path(d) / name).touch()
+    bun_only = analyze_files(".", base=d)
+    (Path(d) / "yarn.lock").touch()
+    print(json.dumps({"empty": before, "project": legacy, "bunOnly": bun_only,
+                      "mixed": analyze_files(".", base=d)}))
 `], { encoding: 'utf8' }))
 
 async function verifyProjectReports(page) {
@@ -35,7 +43,20 @@ async function verifyProjectReports(page) {
   await upload({kind:'file_analysis', state:'SUCCEEDED', result:reports.project})
   await panel.getByText('Projektbericht geladen.', {exact:true}).waitFor()
   await panel.getByText('4 Dateien · 0 Ordner', {exact:true}).waitFor()
-  await panel.getByText('npm- und pnpm-Lockdateien erkannt.', {exact:false}).waitFor()
+  const warning = panel.getByText('Lockdateien verschiedener Paketmanager erkannt. Prüfe, welcher zum Projekt gehört.', {exact:true})
+  await panel.getByText('Node.js · npm · pnpm', {exact:true}).waitFor()
+  await warning.waitFor()
+
+  await upload(reports.bunOnly)
+  await panel.getByText('Bun · Node.js', {exact:true}).waitFor()
+  assert.equal(await warning.count(), 0, 'two Bun formats are one manager')
+
+  await upload(reports.mixed)
+  await panel.getByText('Bun · Node.js · Yarn', {exact:true}).waitFor()
+  await warning.waitFor()
+
+  await upload({...reports.mixed, project:{...reports.mixed.project, multiple_node_lockfiles:false}})
+  await panel.getByText('Projektbericht konnte nicht gelesen werden.', {exact:true}).waitFor()
 
   await upload({...reports.project, truncated:true})
   await panel.getByText('Unvollständiger Projektbericht.', {exact:true}).waitFor()

@@ -210,6 +210,7 @@ def _walk(path, totals, remaining, depth=0):
 # Fixed names only. Never read project metadata, scripts or credentials.
 MANIFESTS = {
     "package.json": "node", "pnpm-lock.yaml": "pnpm", "package-lock.json": "npm",
+    "npm-shrinkwrap.json": "npm", "yarn.lock": "yarn", "bun.lock": "bun", "bun.lockb": "bun",
     "pyproject.toml": "python", "requirements.txt": "python", "go.mod": "go",
     "Cargo.toml": "rust", "composer.json": "php", "build.gradle": "gradle",
     "build.gradle.kts": "gradle", "Dockerfile": "docker", "app.json": "app-json",
@@ -219,7 +220,7 @@ MANIFESTS = {
 def project_inventory(entries):
     files = {item["name"] for item in entries if item["kind"] == "file"}
     stacks = sorted({stack for name, stack in MANIFESTS.items() if name in files})
-    return {"detected": stacks, "multiple_node_lockfiles": {"npm", "pnpm"}.issubset(stacks),
+    return {"detected": stacks, "multiple_node_lockfiles": len({"npm", "pnpm", "yarn", "bun"}.intersection(stacks)) > 1,
             "has_readme": "README.md" in files, "has_gitignore": ".gitignore" in files}
 
 
