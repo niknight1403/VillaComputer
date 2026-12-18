@@ -67,9 +67,16 @@ the only reason `production-hosting-verification` is still `BLOCKED` in
 
 Two further honest limits:
 
-- **No container image was built.** The `Dockerfile` exists, but the environment
-  used for this work has no Docker daemon, so an image build remains unverified.
-  The bare-metal path below does not depend on it.
+- **The container image is built in CI, not here.** This environment has no
+  Docker daemon, so `ci/container-workflow.yml` builds the image on a
+  GitHub runner instead: it starts the container on a throwaway volume, waits for
+  the API to answer, verifies the health contract and the `401` on a protected
+  route, restarts the container and confirms the SQLite file survived on the
+  mounted volume, then exports the image as an artifact on `main`. That proves
+  the image runs; it still proves nothing about a host, which is why the gate
+  below stays `BLOCKED`. The workflow is staged at `ci/container-workflow.yml`
+  and has to be copied to `.github/workflows/container.yml` to activate, because
+  the token used for this work has no `workflow` scope.
 - **The idle-reclamation rule above is a real risk** for a low-traffic instance.
   It is documented rather than worked around: generating artificial load to keep
   a free instance alive would be gaming the provider's terms.
