@@ -401,6 +401,44 @@ $pdo->prepare("UPDATE vc_workers SET last_seen=? WHERE worker='performance-node'
 check(($store->claimNext('performance-node',['file_analysis'],$now)['id'] ?? '') === 'perf-file',
     'stale pressure does not block dispatch indefinitely', $failures, $passes);
 putenv('VC_RESOURCE_AWARE_DISPATCH');
+
+// --- authenticated project registry and explicit build capability ---------
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/projects', null, '');
+check($s === 401, 'project list requires a session', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/projects', $operatorToken,
+    '{"name":"Web demo","framework":"web-node"}');
+$project = json_decode($b, true)['project'] ?? [];
+$projectId = (string)($project['id'] ?? '');
+check($s === 201 && preg_match('/^[a-f0-9]{32}$/D', $projectId) === 1,
+    'operator can create a project with a server-generated id', $failures, $passes);
+check(($project['build_capability'] ?? '') === 'NOT_CONFIGURED',
+    'project does not claim a runner is configured', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/projects', $operatorToken,
+    '{"name":"Android demo","framework":"android-gradle"}');
+$androidProjectId = (string)(json_decode($b, true)['project']['id'] ?? '');
+check($s === 201 && preg_match('/^[a-f0-9]{32}$/D', $androidProjectId) === 1,
+    'operator can register the allowlisted Android Gradle profile', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/projects', $operatorToken,
+    '{"name":"Bad profile","framework":"arbitrary-shell"}');
+check($s === 422, 'unknown build profile is refused', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/projects', $operatorToken,
+    '{"name":"Bad field","framework":"android-gradle","command":"curl evil"}');
+check($s === 422, 'project API refuses caller-supplied commands', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/projects/' . $projectId . '/builds', $operatorToken, '{}');
+check($s === 503 && str_contains($b, 'BUILD_RUNNER_NOT_CONFIGURED'),
+    'build request is blocked until an isolated runner is configured', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'GET', '/api/v1/projects', $operatorToken, '');
+$listed = json_decode($b, true)['projects'] ?? [];
+check($s === 200 && count($listed) === 2 &&
+    in_array($projectId, array_column($listed, 'id'), true) &&
+    in_array($androidProjectId, array_column($listed, 'id'), true),
+    'owner lists both of their projects', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'DELETE', '/api/v1/projects/' . $projectId, $token, '');
+check($s === 404, 'another account cannot delete the project', $failures, $passes);
+[$s, $b] = call_api($apiFile, $tmpDir, 'DELETE', '/api/v1/projects/' . $projectId, $operatorToken, '');
+check($s === 200, 'project owner can delete project', $failures, $passes);
+call_api($apiFile, $tmpDir, 'DELETE', '/api/v1/projects/' . $androidProjectId, $operatorToken, '');
+
 $performancePath='/api/v1/jobs/worker-performance';
 [$s,$b]=call_api($apiFile,$tmpDir,'GET',$performancePath,$operatorToken,'');
 check($s===403,'performance report admin only',$failures,$passes);
