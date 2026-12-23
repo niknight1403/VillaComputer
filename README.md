@@ -1,5 +1,7 @@
 # VillaComputer
 
+Entwicklungsablauf, automatisierte Prüfungen und Grenzen der CI: [Automatisierte Entwicklungsprozesse](docs/autonomous-development.md).
+
 ## Diagnose eines verbundenen Rechners
 
 Ein Admin kann über das Android-Dashboard einen Diagnoseauftrag einreihen.
