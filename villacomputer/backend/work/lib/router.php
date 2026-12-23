@@ -6,6 +6,7 @@ require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/schema.php';
 require_once __DIR__ . '/compute.php';
 require_once __DIR__ . '/jobs_api.php';
+require_once __DIR__ . '/projects_api.php';
 
 /** Public view of a job: no worker id, no lease times. */
 function vc_job_public(array $job): array {
@@ -238,6 +239,8 @@ function vc_handle_request(): never {
         $user = auth_require_user();
         json_out(vc_build_state($pdo, $user));
     }
+
+    vc_projects_api($pdo, $path, $method);
 
     // The whole job surface (user intents, worker claim/event/checkpoint protocol)
     // lives in jobs_api.php. It authenticates workers against their own key and
