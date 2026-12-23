@@ -18,7 +18,7 @@ Der Workflow startet bei jedem Push, bei jedem Pull Request und bei manueller Au
 6. Baut PHP-Site und Python-Worker reproduzierbar aus dem geprüften Git-Commit. Prüft Revision, Paketinhalt und SHA-256-Prüfsummen und führt den Compute-Integrationstest erneut mit den gebauten Paketen aus.
 7. Baut die Android-App, führt Android-Unit-Tests aus und prüft die Debug-APK samt Identitäts- und Signaturnachweis.
 
-Bei Pushes auf `main` und bei manueller Ausführung läuft zusätzlich der Android-Emulator-Smoke-Test. Er installiert die frische Debug-APK offline in einem Emulator und speichert den Prüfnachweis als Artefakt.
+Bei jedem Pull Request, bei Pushes auf `main` und bei manueller Ausführung läuft zusätzlich der Android-Emulator-Smoke-Test. Er installiert die frische Debug-APK offline in einem Emulator, startet die App und prüft den sichtbaren Dashboard- und Offline-Zustand. Der Job kontrolliert außerdem Einstellungen und App-Abstürze. Er speichert den Prüfnachweis als Artefakt.
 
 Die geprüften PHP-Pakete, Android-Testberichte, APK und Prüfnachweise stehen je nach Artefakt sieben Tage im jeweiligen GitHub-Actions-Lauf bereit. Die APK ist ein Debug-Build, kein signierter Produktionsrelease.
 
@@ -83,5 +83,5 @@ Die Workflows sind CI- und Qualitätsautomatisierung. Sie erzeugen keine autonom
 - **Frozen Install schlägt fehl:** Prüfen, dass Corepack pnpm 9.15.9 verwendet und `package.json` sowie `pnpm-lock.yaml` gemeinsam geändert wurden.
 - **PHP-Tests schlagen fehl:** PHP muss PDO SQLite geladen haben. Die CI installiert `php-cli` und `php-sqlite3` selbst.
 - **Android-Build schlägt fehl:** Zuerst Gradle- und SDK-Versionen sowie die Testberichte im Job `android` prüfen.
-- **Emulatorprüfung fehlt:** Der Job läuft nur bei Push auf `main` oder bei manuellem Start; auf gewöhnlichen Feature-Branches wird er übersprungen.
+- **Emulatorprüfung fehlt:** Der Job läuft bei Pull Requests, Pushes auf `main` und bei manuellem Start. Auf anderen Feature-Branch-Pushes wird er übersprungen.
 - **Web-Browserprüfung schlägt fehl:** Playwright-Protokoll und den Serverlog im Job `mobile` prüfen. Lokal kann TypeScript, Lint und Produktionsbuild separat ausgeführt werden.
