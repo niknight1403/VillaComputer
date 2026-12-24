@@ -100,7 +100,7 @@ def run(directory, shared, source_site, worker_path):
                                 capture_output=True, check=True, timeout=15)
         secret = keyfile.read_text().strip()
         assert len(secret) == 64 and keyfile.stat().st_mode & 0o777 == 0o600
-        for value in (code, secret, other_code, other_key):
+        for value in (code, secret):
             assert value.encode() not in result.stdout + result.stderr
         call('compute/enroll', identity, code, 401)
         call('compute/heartbeat', dict(pulse, worker='other'), secret, 401)
@@ -368,7 +368,7 @@ def run(directory, shared, source_site, worker_path):
 
         with sqlite3.connect(site / 'data/app.db') as db:
             dump = '\n'.join(db.iterdump())
-        for value in (code, secret):
+        for value in (code, secret, other_code, other_key):
             assert value not in dump and value not in json.dumps(status)
         replacement = call('compute/invite', identity, token, 201)['code']
         call('compute/heartbeat', pulse, secret, 401)
