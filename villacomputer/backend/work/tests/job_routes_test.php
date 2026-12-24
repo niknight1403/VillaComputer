@@ -452,6 +452,29 @@ check($s===200 && ($node['events_24h']['leases'] ?? 0)===2 &&
 check(array_key_exists('cpu_pct',$node) && $node['cpu_pct']===null &&
     ($node['reported_pressure'] ?? '')==='unknown','stale data reported unknown',$failures,$passes);
 
+// Avoid treating a display value rounded to 10.00 as measured pressure.
+$stamp = time();
+$workerInsert = $pdo->prepare("INSERT INTO vc_workers(worker,last_seen,cpu_count,memory_mb) VALUES (?, ?, 4, 100000)");
+$metricsInsert = $pdo->prepare("INSERT INTO vc_worker_metrics(worker,cpu_pct,available_mb) VALUES (?, ?, ?)");
+foreach ([
+    ['memory-exact', 0, 10000],
+    ['memory-above', 0, 10001],
+    ['memory-cpu-high', 90, 10001],
+] as [$worker, $cpuPercent, $availableMb]) {
+    $workerInsert->execute([$worker, $stamp]);
+    $metricsInsert->execute([$worker, $cpuPercent, $availableMb]);
+}
+[$s,$b]=call_api($apiFile,$tmpDir,'GET',$performancePath,$token,'');
+$nodes=array_column(json_decode($b,true)['performance']['workers'] ?? [],null,'worker');
+check($s===200 && ($nodes['memory-above']['reported_pressure'] ?? '')==='not_triggered' &&
+    ($nodes['memory-above']['host_memory_available_pct'] ?? 0)>10,
+    'memory just above 10 percent is shown accurately and not reported as high pressure',$failures,$passes);
+check(($nodes['memory-exact']['reported_pressure'] ?? '')==='high' &&
+    (float)($nodes['memory-exact']['host_memory_available_pct'] ?? 0)===10.0,
+    'memory exactly 10 percent still reports high pressure',$failures,$passes);
+check(($nodes['memory-cpu-high']['reported_pressure'] ?? '')==='high',
+    'CPU pressure still takes priority when memory is above threshold',$failures,$passes);
+
 echo "\n$passes passed, $failures failed\n";
 
 // clean up the temporary database

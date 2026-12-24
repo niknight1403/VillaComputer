@@ -710,5 +710,18 @@ Genauigkeit erhalten, damit ein Wert nicht fälschlich als Warnung gilt.
 Genau 10 Prozent lösen weiterhin eine Warnung aus. Es werden keine Änderungen
 automatisch ausgeführt.
 
+Nachweis 056: [PR #80](https://github.com/niknight1403/VillaComputer/pull/80),
+[Main-CI](https://github.com/niknight1403/VillaComputer/actions/runs/50241783530).
+Beide Grenzwerttests, 101 Worker-Tests, Paketabgleich und Audit bestanden.
+Android- und Emulatorbelege wurden unabhängig geprüft.
+
+## 057 – RAM-Druck im Heartbeat-Bericht exakt unterscheiden
+
+Die Administratoransicht entscheidet anhand der gemeldeten MiB, nicht anhand
+des gerundeten Prozentwerts. Bei Werten knapp über 10 Prozent bleibt die
+zusätzliche Anzeigegenauigkeit erhalten. Genau 10 Prozent melden weiterhin
+Druck. CPU-Druck und fehlende oder veraltete Messwerte bleiben davon getrennt.
+Diese Änderung startet oder verändert keine Aufträge.
+
 Kein Nachweis aus GitHub ersetzt einen Live-Rollout, ein Backup der Live-Datenbank
 oder eine signierte Produktions-APK.
