@@ -5,6 +5,8 @@ on:
       - 'worker/sandbox_runner.py'
       - 'worker/test_sandbox_runner.py'
       - 'scripts/verify_infinity_sandbox.py'
+      - 'villacomputer/backend/**'
+      - 'tests/compute.py'
       - '.github/workflows/infinity-sandbox.yml'
   push:
     branches: [main]
@@ -12,6 +14,8 @@ on:
       - 'worker/sandbox_runner.py'
       - 'worker/test_sandbox_runner.py'
       - 'scripts/verify_infinity_sandbox.py'
+      - 'villacomputer/backend/**'
+      - 'tests/compute.py'
       - '.github/workflows/infinity-sandbox.yml'
   workflow_dispatch:
 permissions:
@@ -19,7 +23,7 @@ permissions:
 jobs:
   native-sandbox:
     runs-on: ubuntu-26.04  # Standard supported VM; keep OS security defaults intact.
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,7 +31,11 @@ jobs:
       - name: Install distribution sandbox package
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo apt-get install -y --no-install-recommends bubblewrap php-cli php-sqlite3
           /usr/bin/bwrap --version
       - name: Real isolated positive and negative controls (no network or host fallback)
         run: python3 -B -m scripts.verify_infinity_sandbox
+      - name: End-to-end fixed local audit plan with actual PHP SQLite and isolated Python
+        env:
+          VC_TEST_NATIVE_SANDBOX: '1'
+        run: python3 -B tests/compute.py

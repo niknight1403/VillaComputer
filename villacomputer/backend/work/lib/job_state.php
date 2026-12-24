@@ -165,6 +165,15 @@ final class JobStore {
         );
         $this->migrate();
         vc_infinity_schema($this->pdo);
+        $this->pdo->exec("CREATE TABLE IF NOT EXISTS infinity_plans (
+            id TEXT PRIMARY KEY, owner_id INTEGER NOT NULL, target_worker TEXT NOT NULL,
+            project TEXT NOT NULL, created_at INTEGER NOT NULL, paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1)),
+            revision INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS infinity_plan_tasks (
+            plan_id TEXT NOT NULL REFERENCES infinity_plans(id), step INTEGER NOT NULL CHECK(step IN (1,2)),
+            job_id TEXT NOT NULL UNIQUE REFERENCES jobs(id), PRIMARY KEY(plan_id,step)
+        );");
         $this->pdo->exec("CREATE TABLE IF NOT EXISTS optimization_dispatch_history (
             revision INTEGER PRIMARY KEY AUTOINCREMENT,
             action TEXT NOT NULL CHECK(action IN ('apply','rollback')),
@@ -376,6 +385,123 @@ final class JobStore {
         }
     }
 
+    /** Fixed, admin-authorized two-step plan. No arbitrary roles, commands or
+     * external providers. Both jobs target one individually enrolled worker. */
+    public function createInfinityPlan(string $id, string $project, string $worker, int $actor, int $now): array {
+        if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $id) || !vc_infinity_project($project)
+            || !preg_match('/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/D', $worker)) {
+            throw new JobTransitionException('Invalid audit plan');
+        }
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            if (vc_infinity_policy($this->pdo)['paused']) throw new JobTransitionException('Infinity intake paused');
+            $access = $this->pdo->prepare("SELECT 1 FROM vc_access WHERE worker=? AND access='individual'");
+            $access->execute([$worker]);
+            if (!$access->fetchColumn()) throw new JobTransitionException('Individually enrolled worker required');
+            $exists = $this->pdo->prepare('SELECT 1 FROM infinity_plans WHERE id=?');
+            $exists->execute([$id]);
+            if ($exists->fetchColumn()) throw new JobTransitionException('Plan already exists');
+            $this->pdo->prepare('INSERT INTO infinity_plans(id,owner_id,target_worker,project,created_at) VALUES (?,?,?,?,?)')
+                ->execute([$id,$actor,$worker,$project,$now]);
+            // Same transaction as plan creation; no nested JobStore::create transaction.
+            $insert = $this->pdo->prepare('INSERT INTO jobs(id,state,attempts,max_attempts,updated_at,owner_user_id,kind,payload) VALUES(?,?,0,1,?,?,?,?)');
+            $link = $this->pdo->prepare('INSERT INTO infinity_plan_tasks(plan_id,step,job_id) VALUES(?,?,?)');
+            foreach ([1=>['tool_forge_audit',['project'=>$project]],2=>['sandbox_run',['project'=>$project,'profile'=>'python-syntax']]] as $step=>$task) {
+                $jobId = 'iplan-' . bin2hex(random_bytes(16));
+                $insert->execute([$jobId,JOB_QUEUED,$now,$actor,$task[0],json_encode($task[1],JSON_THROW_ON_ERROR)]);
+                $link->execute([$id,$step,$jobId]);
+            }
+            $this->pdo->exec('COMMIT');
+        } catch (Throwable $e) { $this->pdo->exec('ROLLBACK'); throw $e; }
+        return $this->infinityPlan($id);
+    }
+
+    private function infinityTask(string $jobId): ?array {
+        $query = $this->pdo->prepare('SELECT t.plan_id,t.step,p.target_worker,p.paused FROM infinity_plan_tasks t JOIN infinity_plans p ON p.id=t.plan_id WHERE t.job_id=?');
+        $query->execute([$jobId]);
+        return $query->fetch(PDO::FETCH_ASSOC) ?: null;
+    }
+
+    // One predicate for both normal and direct worker leases. A failed/
+    // cancelled prerequisite never permits the second task.
+    private function infinityTaskMayLease(string $jobId, string $worker): bool {
+        $task = $this->infinityTask($jobId);
+        if ($task === null) return true;
+        if ($task['target_worker'] !== $worker || (int)$task['paused'] === 1) return false;
+        $query = $this->pdo->prepare("SELECT 1 FROM vc_access WHERE worker=? AND access='individual'");
+        $query->execute([$worker]);
+        if (!$query->fetchColumn()) return false;
+        if ((int)$task['step'] === 1) return true;
+        $query = $this->pdo->prepare('SELECT j.state FROM infinity_plan_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.plan_id=? AND t.step=1');
+        $query->execute([$task['plan_id']]);
+        return $query->fetchColumn() === JOB_SUCCEEDED;
+    }
+
+    private function validateInfinityTaskResult(string $jobId, mixed $result): void {
+        $task = $this->infinityTask($jobId);
+        if ($task === null) return;
+        $encoded = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (!is_array($result) || !is_string($encoded) || strlen($encoded)>65536 || ($result['status'] ?? null)!=='OK') {
+            throw new JobTransitionException('Missing bounded audit evidence');
+        }
+        if ((int)$task['step'] === 1) {
+            if (($result['install_performed'] ?? null)!==false || ($result['scan_truncated'] ?? null)!==false
+                || !is_array($result['project_stacks'] ?? null) || !is_array($result['tools'] ?? null)
+                || count($result['tools']) < 1 || count($result['tools']) > 100) {
+                throw new JobTransitionException('Invalid Tool Forge evidence');
+            }
+        } elseif (($result['profile'] ?? null)!=='python-syntax' || ($result['sandbox'] ?? null)!=='bubblewrap'
+            || ($result['isolation_preflight'] ?? null)!=='PASS' || ($result['exit_code'] ?? null)!==0
+            || !is_int($result['source_files'] ?? null) || $result['source_files'] < 1) {
+            throw new JobTransitionException('Invalid isolated syntax evidence');
+        }
+    }
+
+    public function infinityPlan(string $id): ?array {
+        $query = $this->pdo->prepare('SELECT * FROM infinity_plans WHERE id=?');
+        $query->execute([$id]);
+        $plan = $query->fetch(PDO::FETCH_ASSOC);
+        if (!$plan) return null;
+        $query = $this->pdo->prepare('SELECT t.step,j.id,j.state,j.result_hash,j.attempts FROM infinity_plan_tasks t JOIN jobs j ON j.id=t.job_id WHERE t.plan_id=? ORDER BY t.step');
+        $query->execute([$id]);
+        $tasks = []; $previous = null;
+        foreach ($query->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            $step = (int)$row['step'];
+            $state = $row['state'];
+            $projected = $state;
+            if ($step === 2 && $state === JOB_QUEUED && $previous !== JOB_SUCCEEDED) {
+                $projected = in_array($previous,[JOB_FAILED,JOB_CANCELLED],true) ? 'BLOCKED' : 'WAITING_DEPENDENCY';
+            }
+            $tasks[]=['step'=>$step,'job_id'=>$row['id'],'role'=>$step===1?'Tool Hunter':'Quality Supervisor',
+                'depends_on'=>$step===1?[]:[1],'state'=>$projected,'job_state'=>$state,'attempts'=>(int)$row['attempts'],
+                'result_hash'=>$row['result_hash']];
+            $previous=$state;
+        }
+        return ['id'=>$id,'project'=>$plan['project'],'target_worker'=>$plan['target_worker'],'mode'=>'fixed_local_audit',
+            'paused'=>(bool)$plan['paused'],'revision'=>(int)$plan['revision'],'created_at'=>(int)$plan['created_at'],
+            'global_intake_paused'=>vc_infinity_policy($this->pdo)['paused'],'running_jobs_stopped'=>false,
+            'tasks'=>$tasks,'all_tasks_succeeded'=>count($tasks)===2 && count(array_filter($tasks,static fn(array $t):bool=>$t['state']===JOB_SUCCEEDED))===2,
+            'release_ready'=>false];
+    }
+
+    public function infinityPlans(): array {
+        $ids=$this->pdo->query('SELECT id FROM infinity_plans ORDER BY created_at DESC,id DESC LIMIT 50')->fetchAll(PDO::FETCH_COLUMN);
+        return array_map(fn(string $id):array=>$this->infinityPlan($id),$ids);
+    }
+
+    public function setInfinityPlanPaused(string $id, bool $paused, int $expectedRevision): array {
+        $this->pdo->exec('BEGIN IMMEDIATE');
+        try {
+            $plan=$this->infinityPlan($id);
+            if ($plan===null || $plan['revision']!==$expectedRevision) throw new JobTransitionException('Plan absent or revision changed');
+            if ($plan['paused']!==$paused) {
+                $this->pdo->prepare('UPDATE infinity_plans SET paused=?,revision=revision+1 WHERE id=?')->execute([(int)$paused,$id]);
+            }
+            $this->pdo->exec('COMMIT');
+        } catch (Throwable $e) { $this->pdo->exec('ROLLBACK'); throw $e; }
+        return $this->infinityPlan($id);
+    }
+
     /**
      * Jobs a user may see: admins see all, others only their own.
      * Jobs without an owner are visible to admins only.
@@ -459,6 +585,7 @@ final class JobStore {
             // holds a lease and a lost response must not turn success into a 409.
             $resultHash = null;
             if ($type === JOB_EVENT_FINISHED && ($data['ok'] ?? false) === true) {
+                $this->validateInfinityTaskResult($jobId, $data['result'] ?? null);
                 $resultHash = $this->resultHash($data['result'] ?? null);
                 if ($resultHash !== null && $job['result_hash'] === $resultHash
                     && in_array($job['state'], [JOB_SUCCEEDED, JOB_FAILED], true)) {
@@ -486,6 +613,9 @@ final class JobStore {
             }
             if ($type === JOB_EVENT_LEASE && vc_infinity_kind($job['kind']) && vc_infinity_policy($this->pdo)['paused']) {
                 throw new JobTransitionException('Infinity intake paused');
+            }
+            if ($type === JOB_EVENT_LEASE && !$this->infinityTaskMayLease($jobId,$workerId)) {
+                throw new JobTransitionException('Plan dependency, target worker or pause prevents lease');
             }
             if ($type === JOB_EVENT_LEASE && $this->workerPaused($workerId)) {
                 throw new JobTransitionException('Worker-Auftragsannahme pausiert.');
@@ -594,6 +724,7 @@ final class JobStore {
             if ($action === 'cancel') {
                 $to = job_request_cancel($from);
             } elseif ($action === 'restart') {
+                if ($this->infinityTask($jobId)!==null) throw new JobTransitionException('Plan jobs cannot be restarted');
                 if (self::isCreditJob($job)) {
                     throw new JobTransitionException('Astra credit jobs cannot be restarted; reconcile usage and create a new job explicitly');
                 }
@@ -657,6 +788,7 @@ final class JobStore {
                 return null;
             }
             $placeholders = implode(',', array_fill(0, count($wanted), '?'));
+            $planFilter = $this->pdo->query('SELECT 1 FROM infinity_plans LIMIT 1')->fetchColumn() ? true : false;
             $query = $this->pdo->prepare(
                 "SELECT id, attempts FROM jobs WHERE state = ? AND kind IN ($placeholders)
                  AND (kind != 'llm_inference' OR
@@ -664,9 +796,17 @@ final class JobStore {
                       (attempts = 0 AND max_attempts = 1 AND NOT EXISTS (
                           SELECT 1 FROM job_events WHERE job_id = jobs.id AND type = 'lease'
                       )))
-                 ORDER BY updated_at ASC, rowid ASC LIMIT 1"
+                 " . ($planFilter ? "AND NOT EXISTS (
+                     SELECT 1 FROM infinity_plan_tasks t JOIN infinity_plans p ON p.id=t.plan_id
+                     WHERE t.job_id=jobs.id AND (p.paused=1 OR p.target_worker!=? OR NOT EXISTS (
+                         SELECT 1 FROM vc_access a WHERE a.worker=p.target_worker AND a.access='individual'
+                     ) OR (t.step=2 AND NOT EXISTS (
+                         SELECT 1 FROM infinity_plan_tasks prior JOIN jobs before_job ON before_job.id=prior.job_id
+                         WHERE prior.plan_id=t.plan_id AND prior.step=1 AND before_job.state='SUCCEEDED'
+                     )))
+                 )" : "") . " ORDER BY updated_at ASC, rowid ASC LIMIT 1"
             );
-            $query->execute(array_merge([JOB_QUEUED], $wanted));
+            $query->execute(array_merge([JOB_QUEUED], $wanted, $planFilter ? [$workerId] : []));
             $candidate = $query->fetch();
             $query->closeCursor();
             if ($candidate === false) {

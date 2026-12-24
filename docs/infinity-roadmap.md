@@ -37,3 +37,14 @@ Do not equate role definitions with agents, audit jobs with builds, synthetic tr
 - PHP source parity, `git diff --check`, JavaScript browser-test syntax, isolated strict TypeScript for the new component, JVM-level Kotlin protocol and bounded-body checks passed. The full PHP/SQLite HTTP suite, exact Next production build and Android Gradle/emulator suite are **UNVERIFIED** locally (required runtimes/dependencies missing); CI must verify them on this exact revision.
 - Rootless Bubblewrap preflight returned `SANDBOX_UNAVAILABLE` because network namespace initialization was refused by the host. No insecure fallback or repo code execution occurred. No local Ollama daemon/model was available. No additional cost or external provider usage was initiated.
 - Focused diff scan found no matches for common private-key/API-token patterns; this is not a full secret-scanner/SCA pass. The local archive verifier proves bytes against a named revision, not deployment.
+
+## Backend orchestration increment (candidate)
+The exact preceding PR revision `3be01243ae0d07c59de1920def099cfbc65de5eb`
+completed native sandbox, mobile production build/browser, PHP/worker, debug
+Android build and offline emulator CI. Live jobs were skipped. The new
+candidate adds an admin-only durable fixed two-step local audit DAG using real
+Tool Forge and isolated Python syntax jobs, targeted to one individually
+enrolled worker, with dependency admission and revision-based pause. Native
+CI must test the actual API-to-worker-to-isolation sequence on this new commit.
+This is not a full software development E2E, arbitrary tool installer, remote
+code editing or release approval. See master-agent-infinity.md.

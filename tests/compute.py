@@ -100,7 +100,7 @@ def run(directory, shared, source_site, worker_path):
                                 capture_output=True, check=True, timeout=15)
         secret = keyfile.read_text().strip()
         assert len(secret) == 64 and keyfile.stat().st_mode & 0o777 == 0o600
-        for value in (code, secret):
+        for value in (code, secret, other_code, other_key):
             assert value.encode() not in result.stdout + result.stderr
         call('compute/enroll', identity, code, 401)
         call('compute/heartbeat', dict(pulse, worker='other'), secret, 401)
@@ -244,6 +244,86 @@ def run(directory, shared, source_site, worker_path):
         assert any(t['id'] == 'node' for t in forge['result']['tools'])
         print('Infinity Tool Forge: authenticated worker audit and durable intake gate confirmed.', flush=True)
 
+        # Backend DAG persists two fixed tasks. The enrolled target is explicit,
+        # and a direct worker event cannot bypass the dependency or pause.
+        plans = 'jobs/infinity-plans'
+        plan_path = plans + '/integration-plan'
+        body = dict(id='integration-plan', project='toolfixture', target_worker='paired')
+        call(plans, expected=401)
+        call(plans, body, expected=401)
+        call(plans, dict(body, project='../outside'), token, 422)
+        call(plans, dict(body, target_worker='not-enrolled'), token, 409)
+        call(plans, dict(body, command='touch outside'), token, 422)
+        plan = call(plans, body, token, 201)['plan']
+        call(plans, body, token, 409)
+        assert not plan['release_ready'] and not plan['all_tasks_succeeded']
+        first, second = [t['job_id'] for t in plan['tasks']]
+        assert plan['tasks'][1]['state'] == 'WAITING_DEPENDENCY'
+        assert call(plans, token=token)['plans'][0]['id'] == 'integration-plan'
+        worker_key = keyfile.read_text().strip()
+        claim = dict(worker='paired', kinds=['sandbox_run'])
+        assert call('worker/claim', claim, worker_key)['job'] is None
+        call(f'jobs/{second}/events', dict(worker='paired', type='lease', event_id='dependency-bypass'), worker_key, 409)
+        other_code = call('compute/invite', dict(worker='plan-other'), token, 201)['code']
+        other_key = call('compute/enroll', dict(worker='plan-other'), other_code, 201)['key']
+        assert call('worker/claim', dict(worker='plan-other', kinds=['tool_forge_audit']), other_key)['job'] is None
+        call(f'jobs/{first}/events', dict(worker='plan-other', type='lease', event_id='wrong-worker'), other_key, 409)
+        paused = call(plan_path, dict(paused=True, expected_revision=0), token)['plan']
+        assert paused['paused'] and not paused['running_jobs_stopped']
+        assert call('worker/claim', dict(worker='paired', kinds=['tool_forge_audit']), worker_key)['job'] is None
+        call(f'jobs/{first}/events', dict(worker='paired', type='lease', event_id='pause-bypass'), worker_key, 409)
+        call(plan_path, dict(paused=False, expected_revision=0), token, 409)
+        call(plan_path, dict(paused=False, expected_revision=1), token)
+        (fixture / 'hello.py').write_text('answer = 42\n', encoding='utf-8')
+        plan_env = dict(audit_env, VC_WORKSPACE=str(directory))
+        # Perform actual first audit through the packaged/source worker.
+        out = subprocess.run(cli+['--once','--kinds','tool_forge_audit'],env=plan_env,
+                             capture_output=True,text=True,check=True,timeout=35)
+        assert 'completed '+first in out.stdout, out.stdout+out.stderr
+        plan = call(plan_path, token=token)['plan']
+        assert plan['tasks'][0]['state']=='SUCCEEDED' and len(plan['tasks'][0]['result_hash'])==64
+        assert plan['tasks'][1]['state']=='QUEUED' and not plan['all_tasks_succeeded']
+        after_audit = call(plan_path,dict(paused=True,expected_revision=plan['revision']),token)['plan']
+        assert call('worker/claim',claim,worker_key)['job'] is None
+        call(f'jobs/{second}/events',dict(worker='paired',type='lease',event_id='post-audit-pause'),worker_key,409)
+        call(plan_path,dict(paused=False,expected_revision=after_audit['revision']),token)
+
+        if os.environ.get('VC_TEST_NATIVE_SANDBOX') == '1':
+            # Real Bubblewrap only. Failure must stop CI, not be skipped.
+            out = subprocess.run(cli+['--once','--kinds','sandbox_run'],
+                                 env=dict(plan_env,VC_SANDBOX_ENABLE='1'),
+                                 capture_output=True,text=True,check=True,timeout=100)
+            assert 'completed '+second in out.stdout, out.stdout+out.stderr
+            plan = call(plan_path, token=token)['plan']
+            assert plan['all_tasks_succeeded'] and not plan['release_ready']
+            evidence = call(f'jobs/{second}', token=token)['job']['result']
+            assert evidence['isolation_preflight']=='PASS' and evidence['exit_code']==0
+        else:
+            # Standard backend CI verifies cancellation, not native execution.
+            call(f'jobs/{second}/cancel', {}, token)
+            call(f'jobs/{second}/restart', {}, token, 409)
+            assert not call(plan_path, token=token)['plan']['all_tasks_succeeded']
+        saved_plan = call(plan_path,token=token)['plan']
+        blocked = call(plans, dict(body,id='blocked-plan'), token, 201)['plan']
+        a,b = [t['job_id'] for t in blocked['tasks']]
+        call(f'jobs/{a}/cancel', {}, token)
+        assert call(plans+'/blocked-plan', token=token)['plan']['tasks'][1]['state']=='BLOCKED'
+        assert call('worker/claim', claim, worker_key)['job'] is None
+        call(f'jobs/{b}/events',dict(worker='paired',type='lease',event_id='failed-dependency'),worker_key,409)
+        rejected = call(plans,dict(body,id='rejected-evidence'),token,201)['plan']
+        a,b = [t['job_id'] for t in rejected['tasks']]
+        got = call('worker/claim',dict(worker='paired',kinds=['tool_forge_audit']),worker_key)['job']
+        assert got['id']==a
+        call(f'jobs/{a}/events',dict(worker='paired',type='finished',event_id='empty-report',ok=True,result=None),worker_key,409)
+        call(f'jobs/{a}/events',dict(worker='paired',type='finished',event_id='fake-report',ok=True,result={'status':'OK'}),worker_key,409)
+        assert call(plans+'/rejected-evidence',token=token)['plan']['tasks'][1]['state']=='WAITING_DEPENDENCY'
+        call(f'jobs/{a}/cancel',{},token)
+        call(f'jobs/{a}/events',dict(worker='paired',type='cancel_ack',event_id='cancel-rejected'),worker_key)
+        assert call(plans+'/rejected-evidence',token=token)['plan']['tasks'][1]['state']=='BLOCKED'
+        call('compute/revoke',dict(worker='plan-other'),token)
+        print('Infinity backend DAG: real tool audit, worker binding, pause, failure dependency and release gate verified.',flush=True)
+
+
 
         # Rehearse on private fresh paths, never replace the running database.
         vault = Path(directory) / 'restore-rehearsal'
@@ -278,6 +358,7 @@ def run(directory, shared, source_site, worker_path):
             assert call(review_path, token=token)['review']['report_hash'] == review['report_hash']
             restored_token = call('auth/login', dict(credentials, device_id='restore-test'),
                                   target=restored_target)['token']
+            assert call(plan_path,token=restored_token,target=restored_target)['plan']==saved_plan
             recovered = call(review_path, token=restored_token, target=restored_target)['review']
             assert recovered['report_hash'] == review['report_hash']
             print('Restore: previous app session refused on restored copy; source session and audit hash intact; fresh sign-in works.', flush=True)
