@@ -128,3 +128,18 @@ result is blocked. No model generated the supplied bytes, no repository code
 executes, nothing is committed or persisted, and this is not a semantic unit-test
 or complete GitHub development cycle. Mandatory native CI exercises real pinned
 Git fixtures before/after, bad hash, invalid replacement and already-valid source.
+
+## Real pinned Tool Forge semantic regression (candidate)
+The authorized VillaComputer checkout exposed a concrete audit defect: 220 tracked
+files, 48 directories and paths with 11 directory levels; the previous bounded
+scanner stopped at eight levels and missed Kotlin. The candidate raises the
+bounded depth to 12 while retaining time, entry, directory and no-follow limits.
+A fixed, opt-in local source-mode proof accepts only the exact authorized prior
+commit/tree and exact before/after file hashes for this one-line repair. The
+isolated harness extracts the audited scan function and literal constants from
+that exact file, without importing the rest of the repository module or probing
+host tools. It requires the real truncated/no-Kotlin result before and complete
+Kotlin/Android detection afterward, plus deep/wide/symlink negative controls and
+a separate isolated syntax check. It deletes the temporary stage and never
+writes Git refs, runs a generic external command or claims a full development
+cycle. Native CI is required to verify this candidate.

@@ -22,7 +22,7 @@ MAX_OUTPUT = 16_384
 MAX_BINARY_BYTES = 128 * 1024 * 1024
 MAX_ENTRIES = 4_000
 MAX_DIRS = 160
-MAX_DEPTH = 8
+MAX_DEPTH = 12
 SKIP = {"node_modules", "vendor", "build", "dist", "target", "__pycache__", "venv", "site-packages"}
 MANIFESTS = {
     "package.json": "node", "pnpm-lock.yaml": "pnpm", "package-lock.json": "npm",

@@ -9,6 +9,9 @@ on:
       - 'worker/test_repository_audit.py'
       - 'worker/repository_patch.py'
       - 'worker/test_repository_patch.py'
+      - 'worker/tool_forge.py'
+      - 'worker/forge_repair_proof.py'
+      - 'worker/test_forge_repair_proof.py'
       - 'worker/public_repository_import.py'
       - 'worker/test_public_repository_import.py'
       - 'scripts/verify_infinity_sandbox.py'
@@ -25,6 +28,9 @@ on:
       - 'worker/test_repository_audit.py'
       - 'worker/repository_patch.py'
       - 'worker/test_repository_patch.py'
+      - 'worker/tool_forge.py'
+      - 'worker/forge_repair_proof.py'
+      - 'worker/test_forge_repair_proof.py'
       - 'worker/public_repository_import.py'
       - 'worker/test_public_repository_import.py'
       - 'scripts/verify_infinity_sandbox.py'
@@ -42,6 +48,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install distribution sandbox package
         run: |
           sudo apt-get update -qq
@@ -61,6 +68,10 @@ jobs:
         env:
           VC_TEST_NATIVE_SANDBOX: '1'
         run: python3 -B -m unittest worker.test_repository_patch -v
+      - name: Approved real pinned Tool Forge semantic regression repair
+        env:
+          VC_TEST_FORGE_REPAIR_NATIVE: '1'
+        run: python3 -B -m unittest worker.test_forge_repair_proof -v
       - name: End-to-end fixed local audit plan with actual PHP SQLite and isolated Python
         env:
           VC_TEST_NATIVE_SANDBOX: '1'

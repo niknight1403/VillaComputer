@@ -112,6 +112,73 @@ raise SystemExit(6 if syntax_failed else 0)
 }
 
 
+# Internal-only semantic proof of one audited function and exact one-line patch.
+# No supplied test source, whole-module import, tool probes, or generic exec path.
+FORGE_SOURCE_OLD = 'a17ad644bc54bed529a8465df1b957640b8ac82a0085c5074051f2d0a8281f1d'
+FORGE_SOURCE_NEW = 'ac842db64c124033c4cd353cd0fd90ff93ede0882fc89f086cdbab573cf57e20'
+FORGE_REGRESSION = '''
+import ast, hashlib, os, struct, tempfile, time
+from pathlib import Path
+root = Path('/project')
+source = (root/'worker/tool_forge.py').read_bytes()
+sha = hashlib.sha256(source).hexdigest()
+old = 'a17ad644bc54bed529a8465df1b957640b8ac82a0085c5074051f2d0a8281f1d'
+new = 'ac842db64c124033c4cd353cd0fd90ff93ede0882fc89f086cdbab573cf57e20'
+if sha not in (old,new): raise SystemExit(70)
+# Only this known source version's literal scan constants and audited function.
+tree = ast.parse(source)
+names = {'MAX_DEPTH','MAX_ENTRIES','MAX_DIRS','SKIP','MANIFESTS','EXTENSIONS'}
+scope = {'os':os,'Path':Path,'time':time}
+for node in tree.body:
+    if isinstance(node,ast.Assign) and len(node.targets)==1 and isinstance(node.targets[0],ast.Name):
+        name = node.targets[0].id
+        if name in names: scope[name] = ast.literal_eval(node.value)
+if not names <= scope.keys(): raise SystemExit(71)
+functions = [node for node in tree.body if isinstance(node,ast.FunctionDef) and node.name == '_scanned_stacks']
+if len(functions)!=1 or functions[0].decorator_list: raise SystemExit(72)
+exec(compile(ast.Module(body=functions,type_ignores=[]),'<audited-scanner>','exec'),scope)
+scan = scope['_scanned_stacks']
+if scope['MAX_DEPTH'] != (8 if sha==old else 12): raise SystemExit(73)
+if scope['MAX_ENTRIES']!=4000 or scope['MAX_DIRS']!=160: raise SystemExit(74)
+# Verify actual tree plus independently demonstrate bounded depth and no symlink walk.
+stacks,truncated = scan(root,root,time.monotonic()+5)
+with tempfile.TemporaryDirectory(dir='/tmp') as tmp:
+    base=Path(tmp)
+    deep=base/'deep'; deep.mkdir()
+    target=deep
+    for _ in range(scope['MAX_DEPTH']+1):
+        target=target/'d'; target.mkdir()
+    (target/'Cargo.toml').touch()
+    found,limited=scan(deep,deep,time.monotonic()+5)
+    if not limited or 'rust' in found: raise SystemExit(75)
+    outside=base/'outside'; outside.mkdir(); (outside/'Cargo.toml').touch()
+    safe=base/'safe'; safe.mkdir(); (safe/'escape').symlink_to(outside,target_is_directory=True)
+    found,limited=scan(safe,safe,time.monotonic()+5)
+    if limited or 'rust' in found: raise SystemExit(76)
+    wide=base/'wide'; wide.mkdir()
+    for i in range(scope['MAX_DIRS']+1): (wide/str(i)).mkdir()
+    found,limited=scan(wide,wide,time.monotonic()+5)
+    if not limited: raise SystemExit(77)
+if sha==old:
+    if not truncated or 'kotlin' in stacks: raise SystemExit(78)
+else:
+    if truncated or 'kotlin' not in stacks or 'android' not in stacks: raise SystemExit(79)
+files = sorted((p for p in root.rglob('*') if p.is_file()),
+               key=lambda p: os.fsencode(p.relative_to(root).as_posix()))
+digest=hashlib.sha256(b'VC_FILTERED_SNAPSHOT_v1\\0')
+total=syntax_files=0
+for path in files:
+    name=os.fsencode(path.relative_to(root).as_posix())
+    data=path.read_bytes()
+    digest.update(struct.pack('>I',len(name))); digest.update(name)
+    digest.update(struct.pack('>Q',len(data))); digest.update(hashlib.sha256(data).digest())
+    total+=len(data); syntax_files+=int(path.suffix=='.py')
+print('VC_FORGE_FAILURE_v1' if sha==old else 'VC_FORGE_PROOF_v1',
+      syntax_files,len(files),total,digest.hexdigest())
+raise SystemExit(7 if sha==old else 0)
+'''
+
+
 class InputLimit(Exception):
     pass
 
@@ -391,13 +458,15 @@ def _preflight_reason(report, probe):
     return 'ISOLATION_PREFLIGHT_FAILED'
 
 
-def run_profile(profile, project='.', base=None, *, expected_snapshot=None):
+def run_profile(profile, project='.', base=None, *, expected_snapshot=None, _forge_regression=False):
     """Execute a fixed profile only if explicit opt-in and preflight pass."""
     started = time.monotonic()
     def finish(status, **extra):
         return {'status': status, 'profile': profile if isinstance(profile, str) and profile in PROFILES else None,
                 'duration_ms': round((time.monotonic() - started) * 1000), **extra}
     if not isinstance(profile, str) or profile not in PROFILES:
+        return finish('INVALID_PROFILE')
+    if _forge_regression and (profile != 'python-syntax' or expected_snapshot is None or os.environ.get('VC_FORGE_REGRESSION_ENABLE') != '1'):
         return finish('INVALID_PROFILE')
     if expected_snapshot is not None and profile != 'python-syntax':
         return finish('INVALID_PROFILE')
@@ -451,7 +520,7 @@ def run_profile(profile, project='.', base=None, *, expected_snapshot=None):
                         return finish('SANDBOX_UNAVAILABLE', reason=_preflight_reason(check, probe),
                                       detail='Isolation preflight failed; no repository code executed')
                     seccomp.seek(0)
-                    cmd = _command(snapshot, *binaries, seccomp.fileno(), PROFILES[profile])
+                    cmd = _command(snapshot, *binaries, seccomp.fileno(), FORGE_REGRESSION if _forge_regression else PROFILES[profile])
                     result, _ = _collect(cmd, seccomp.fileno(), TIMEOUT_SECONDS)
                     status = result.pop('status')
                     if expected_snapshot is not None:
@@ -461,6 +530,8 @@ def run_profile(profile, project='.', base=None, *, expected_snapshot=None):
                         # rather than returning raw output from the sandbox.
                         receipt = ('VC_SYNTAX_PROOF_v1 {syntax_files} {source_files} '
                                    '{source_bytes} {source_sha256}\n').format(**actual).encode('ascii')
+                        if _forge_regression:
+                            receipt = receipt.replace(b'VC_SYNTAX_PROOF_v1',b'VC_FORGE_PROOF_v1',1)
                         native_match = (status == 'OK' and actual['syntax_files'] > 0
                                         and result['output_bytes'] == len(receipt)
                                         and result['output_sha256'] == hashlib.sha256(receipt).hexdigest())
@@ -469,7 +540,14 @@ def run_profile(profile, project='.', base=None, *, expected_snapshot=None):
                             status == 'FAILED' and result['exit_code'] == 6 and actual['syntax_files'] > 0
                             and result['output_bytes'] == len(failure_receipt)
                             and result['output_sha256'] == hashlib.sha256(failure_receipt).hexdigest())
-                        binding['sandbox_content_verified'] = native_match
+                        if _forge_regression:
+                            receipt_failure=receipt.replace(b'VC_FORGE_PROOF_v1',b'VC_FORGE_FAILURE_v1',1)
+                            binding['forge_defect_verified']=(status=='FAILED' and result['exit_code']==7
+                                and result['output_bytes']==len(receipt_failure)
+                                and result['output_sha256']==hashlib.sha256(receipt_failure).hexdigest())
+                            binding['forge_regression_verified']=native_match
+                            binding['sandbox_syntax_failure_verified']=False
+                        binding['sandbox_content_verified'] = native_match and not _forge_regression
                         if status == 'OK' and not native_match:
                             status = 'SOURCE_MISMATCH'
                     return finish(status, sandbox='bubblewrap', isolation_preflight='PASS',
