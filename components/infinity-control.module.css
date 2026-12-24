@@ -23,3 +23,6 @@
 .row { min-width:0; display:flex; align-items:flex-start; flex-wrap:wrap; justify-content:space-between; gap:10px; border-top:1px solid var(--line); padding-top:10px; }
 .row>div { min-width:0; flex:1 1 200px; }
 .row code { word-break:break-all; }
+.row ol { min-width:0; display:grid; gap:8px; padding-inline-start:20px; margin-block:8px; }
+.row li { min-width:0; overflow-wrap:anywhere; }
+.row .controls { margin-top:8px; }

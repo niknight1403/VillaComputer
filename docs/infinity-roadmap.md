@@ -77,3 +77,14 @@ pin. This source-mode tool is not exposed as a network or worker API. CI runs
 real disposable Git fixtures, exact pinned source despite newer HEAD, unsafe
 symlink, authorization and size-limit cases. A networked clone/PR workflow and
 write-capable sandbox remain separate, not accepted from these tests.
+
+## Fixed audit plan controls (candidate)
+The admin-only fixed two-action plan is exposed in the web development center
+and the Android Autopilot screen. Both clients use the actual plan list/detail,
+creation and revision-bound pause endpoints; permissions, dependency readiness
+and result hashes come from the server. They reject contradictory evidence and
+invalidate stale state rather than treating an uncertain mutation as successful.
+The web UI supports a backend without the new endpoint; old Tool Forge controls
+remain independent. This is a local audit only, not a development or release
+workflow. Browser fixture and Android protocol/layout checks complement, rather
+than substitute for, the earlier native PHP-to-worker audit integration.

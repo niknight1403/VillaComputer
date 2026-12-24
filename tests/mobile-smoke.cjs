@@ -85,7 +85,7 @@ async function verifyInfinityControl(page) {
   const panel = page.getByRole('region', {name:'Live Development Center'})
   const token = 'a'.repeat(48), origin = 'https://vc-ui-fixture.invalid'
   const calls = []
-  let paused = false, revision = 0, job = null
+  let paused = false, revision = 0, job = null, plan = null, planApi = true, corruptPlan = false
   const handler = async route => {
     const request = route.request(), path = new URL(request.url()).pathname
     const headers = {'Access-Control-Allow-Origin': 'http://127.0.0.1:3000', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'}
@@ -101,6 +101,32 @@ async function verifyInfinityControl(page) {
         paused = body.paused; revision++
       }
       return reply({ok:true,policy:{scope:'infinity_new_job_intake',revision,paused,running_jobs_stopped:false}})
+    }
+    if (path === '/api/v1/jobs/infinity-plans') {
+      if (!planApi) return reply({ok:false},404)
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON()
+        assert.deepEqual(Object.keys(body).sort(),['id','project','target_worker'])
+        assert.equal(body.target_worker,'paired'); assert.equal(body.project,'.')
+        plan = {id:body.id,project:body.project,target_worker:body.target_worker,mode:'fixed_local_audit',paused:false,
+          global_intake_paused:paused,revision:0,created_at:1700000000,running_jobs_stopped:false,release_ready:false,
+          all_tasks_succeeded:false,tasks:[
+            {step:1,job_id:'audit-first',role:'Tool Hunter',depends_on:[],state:'QUEUED',job_state:'QUEUED',attempts:0,result_hash:null},
+            {step:2,job_id:'audit-second',role:'Quality Supervisor',depends_on:[1],state:'WAITING_DEPENDENCY',job_state:'QUEUED',attempts:0,result_hash:null}
+          ]}
+        return reply({ok:true,plan},201)
+      }
+      return reply({ok:true,plans:plan?[{...plan,global_intake_paused:paused,...(corruptPlan?{release_ready:true}:{})}]:[]})
+    }
+    if (plan && path === '/api/v1/jobs/infinity-plans/'+plan.id) {
+      if (request.method()==='POST') {
+        const body=request.postDataJSON()
+        assert.equal(body.expected_revision,plan.revision)
+        plan={...plan,paused:body.paused,revision:plan.revision+1}
+      } else {
+        plan={...plan,tasks:[{...plan.tasks[0],state:'FAILED',job_state:'FAILED',attempts:1},{...plan.tasks[1],state:'BLOCKED'}]}
+      }
+      return reply({ok:true,plan:{...plan,global_intake_paused:paused}})
     }
     if (path === '/api/v1/jobs') {
       if (request.method() === 'POST') {
@@ -133,7 +159,7 @@ async function verifyInfinityControl(page) {
   await panel.getByRole('checkbox').check()
   await panel.getByRole('button',{name:'Verbinden und prüfen'}).click()
   await panel.getByText('Auftragsstatus vom Server bestätigt.',{exact:true}).waitFor()
-  assert.deepEqual(calls, [['GET','/api/v1/jobs/infinity-policy'],['GET','/api/v1/jobs']])
+  assert.deepEqual(calls, [['GET','/api/v1/jobs/infinity-policy'],['GET','/api/v1/jobs'],['GET','/api/v1/jobs/infinity-plans']])
   assert.equal(await panel.locator('input[type=password]').count(),0,'token input removed after connect')
   assert.equal(await page.evaluate(token => JSON.stringify(localStorage).includes(token) || JSON.stringify(sessionStorage).includes(token),token),false)
   await panel.getByRole('button',{name:'Auftragsannahme pausieren'}).click()
@@ -149,6 +175,31 @@ async function verifyInfinityControl(page) {
   await panel.getByRole('button',{name:'Details laden'}).click()
   await panel.getByText('READY · 3.11.0',{exact:true}).waitFor()
   await panel.getByText('Installationen: keine. Fingerabdrücke sind lokale Prüfsummen, keine Hersteller-Signatur.',{exact:true}).waitFor()
+  const requestPlan = panel.getByRole('button',{name:'Audit-Plan anfordern'})
+  assert.equal(await requestPlan.isEnabled(),false)
+  await panel.getByLabel('Zielworker-ID (individuell registriert)').fill('../bad')
+  assert.equal(await requestPlan.isEnabled(),false)
+  await panel.getByLabel('Zielworker-ID (individuell registriert)').fill('paired')
+  await requestPlan.click()
+  await panel.getByRole('status').filter({hasText:'Audit-Plan angenommen'}).waitFor()
+  await panel.getByText('Wartet auf vorherige Aufgabe · Versuch 0/1',{exact:true}).waitFor()
+  await panel.getByRole('button',{name:'Plan pausieren'}).click()
+  await panel.getByText('Plan-Zuweisung pausiert · Revision 1',{exact:true}).waitFor()
+  await panel.getByRole('button',{name:'Plan fortsetzen'}).click()
+  await panel.getByText('Plan-Zuweisung freigegeben · Revision 2',{exact:true}).waitFor()
+  await panel.getByRole('button',{name:'Planstatus laden'}).click()
+  await panel.getByText('Durch fehlgeschlagene Voraussetzung blockiert · Versuch 0/1',{exact:true}).waitFor()
+  await panel.getByText(/Audit-Abschluss nicht bestätigt. Keine Release-Freigabe/).waitFor()
+  corruptPlan=true
+  await panel.getByRole('button',{name:'Status aktualisieren'}).click()
+  await panel.getByRole('status').filter({hasText:'Antwort entspricht nicht'}).waitFor()
+  assert.equal(await panel.getByRole('button',{name:'Plan fortsetzen'}).count(),0)
+  assert.equal(await panel.getByRole('button',{name:'Plan pausieren'}).count(),0)
+  corruptPlan=false; planApi=false
+  await panel.getByRole('button',{name:'Status aktualisieren'}).click()
+  await panel.getByText(/Dieser Backend-Stand unterstützt die Plan-API noch nicht/).waitFor()
+  assert.equal(await panel.getByRole('button',{name:'Tool Forge-Audit anfordern'}).isEnabled(),true)
+
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   await panel.getByRole('button',{name:'Sitzung trennen'}).click()
   await panel.getByText('Sitzung aus diesem Tab entfernt.',{exact:true}).waitFor()

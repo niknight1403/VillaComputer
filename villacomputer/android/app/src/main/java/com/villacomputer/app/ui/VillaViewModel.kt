@@ -62,6 +62,7 @@ data class VillaUiState(
     val backendCheckMessage: String? = null,
     val isCheckingBackend: Boolean = false,
     val isSigningOut: Boolean = false,
+    val adminSessionRevision: Long = 0L,
     val cascadeTrace: List<String> = emptyList(),
     val cpuHistory: List<Float> = emptyList(),
     val gpuHistory: List<Float> = emptyList(),
@@ -349,12 +350,13 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
     // authoritative for permissions, report hashes and compare-and-set revisions.
     suspend fun <T> autopilotRequest(block: suspend (String, String) -> T): T {
         val ui = _uiState.value
-        check(ui.isOnline && ui.user?.role == "admin") { "Live-Administratoranmeldung erforderlich." }
+        check(ui.isOnline && !ui.isSigningOut && ui.user?.role == "admin") { "Live-Administratoranmeldung erforderlich." }
         val token = checkNotNull(repo.loadToken()) { "Anmeldung erforderlich." }
         val base = ui.settings.baseUrl
         val result = block(base, token)
         val current = _uiState.value
         check(token == repo.loadToken() && current.settings.baseUrl == base &&
+            current.adminSessionRevision == ui.adminSessionRevision && current.isOnline && !current.isSigningOut &&
             current.user?.id == ui.user?.id && current.user?.role == "admin") {
             "Sitzung oder Backend gewechselt. Bitte neu laden."
         }
@@ -550,7 +552,8 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
                     workerRefresh?.cancel()
                     _uiState.update {
                         it.copy(user = res.data, bannerMessage = res.message, workerStatus = null,
-                            workerError = null, submittingDiagnostics = false, updatingWorker = null, isOnline = false)
+                            workerError = null, submittingDiagnostics = false, updatingWorker = null, isOnline = false,
+                            adminSessionRevision = it.adminSessionRevision + 1)
                     }
                     refreshNow()
                 }
@@ -562,7 +565,7 @@ class VillaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         if (_uiState.value.isSigningOut || loginJob?.isActive == true) return
-        _uiState.update { it.copy(isSigningOut = true) }
+        _uiState.update { it.copy(isSigningOut = true, adminSessionRevision = it.adminSessionRevision + 1) }
         viewModelScope.launch {
             val result = repo.logout(_uiState.value.settings)
             workerRefresh?.cancel()

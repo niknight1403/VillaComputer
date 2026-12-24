@@ -5,6 +5,8 @@ import styles from './infinity-control.module.css'
 
 const policyPath = '/api/v1/jobs/infinity-policy'
 const jobPath = '/api/v1/jobs'
+const planPath = '/api/v1/jobs/infinity-plans'
+const workerIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const maxBytes = 256 * 1024
 const jobIdPattern = /^[A-Za-z0-9_-]{1,64}$/
 const toolIdPattern = /^[a-z][a-z0-9_-]{0,40}$/
@@ -12,6 +14,7 @@ const states: Record<string, string> = {
   QUEUED: 'Wartend', LEASED: 'Zugewiesen', RUNNING: 'Läuft', FAILED: 'Fehler',
   CANCEL_REQUESTED: 'Abbruch angefordert', CANCELLED: 'Abgebrochen', SUCCEEDED: 'Abgeschlossen',
 }
+const planStates: Record<string,string> = {...states, WAITING_DEPENDENCY:'Wartet auf vorherige Aufgabe', BLOCKED:'Durch fehlgeschlagene Voraussetzung blockiert'}
 const kinds = new Set(['tool_forge_audit', 'mesh_inference', 'sandbox_run'])
 const toolStates = new Set(['READY', 'MISSING', 'QUARANTINED', 'UNVERIFIED', 'FAILED', 'TIMEOUT'])
 const healthStates = new Set(['NOT_RUN', 'VERSION_OK', 'VERSION_UNPARSED', 'FAILED', 'TIMEOUT', 'BUDGET_EXHAUSTED'])
@@ -23,6 +26,8 @@ type Job = { id: string; kind: string; state: string; attempts: number; maxAttem
 type Tool = { id: string; required: boolean; status: string; version: string | null; provenance: string | null; health: string; install: string; capabilities: string[] }
 type Report = { stacks: string[]; tools: Tool[]; truncated: boolean }
 type Detail = { job: Job; report: Report | null }
+type PlanTask = { step: number; jobId: string; state: string; jobState: string; attempts: number; resultHash: string | null }
+type Plan = { id: string; project: string; worker: string; paused: boolean; globalPaused: boolean; revision: number; createdAt: number; allSucceeded: boolean; tasks: PlanTask[] }
 
 function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -51,6 +56,49 @@ function parseJobs(value: unknown): Job[] {
   const jobs = list.filter(j => {const raw = object(j); return raw && typeof raw.kind === 'string' && kinds.has(raw.kind)}).map(parseJob)
   if (new Set(jobs.map(j => j.id)).size !== jobs.length) throw new Error('schema')
   return jobs
+}
+function hasFields(raw: Record<string, unknown>, fields: string[]) {
+  return Object.keys(raw).length === fields.length && fields.every(field => Object.hasOwn(raw,field))
+}
+function parsePlan(value: unknown): Plan {
+  const raw = object(value)
+  if (!raw || !hasFields(raw,['id','project','target_worker','mode','paused','revision','created_at','global_intake_paused','running_jobs_stopped','tasks','all_tasks_succeeded','release_ready']) || typeof raw.id !== 'string' || !jobIdPattern.test(raw.id) || typeof raw.project !== 'string' || !validProject(raw.project) ||
+      typeof raw.target_worker !== 'string' || !workerIdPattern.test(raw.target_worker) || raw.mode !== 'fixed_local_audit' ||
+      typeof raw.paused !== 'boolean' || typeof raw.global_intake_paused !== 'boolean' || !nonnegative(raw.revision) ||
+      !nonnegative(raw.created_at) || raw.running_jobs_stopped !== false || raw.release_ready !== false ||
+      typeof raw.all_tasks_succeeded !== 'boolean' || !Array.isArray(raw.tasks) || raw.tasks.length !== 2) throw new Error('schema')
+  const tasks: PlanTask[] = raw.tasks.map((value, index) => {
+    const t = object(value)
+    if (!t || !hasFields(t,['step','job_id','role','depends_on','state','job_state','attempts','result_hash']) || t.step !== index+1 || typeof t.job_id !== 'string' || !jobIdPattern.test(t.job_id) ||
+        t.role !== (index === 0 ? 'Tool Hunter' : 'Quality Supervisor') ||
+        typeof t.state !== 'string' || !Object.hasOwn(planStates,t.state) ||
+        typeof t.job_state !== 'string' || !Object.hasOwn(states,t.job_state) ||
+        !nonnegative(t.attempts) || t.attempts > 1 || !Array.isArray(t.depends_on) ||
+        (index === 0 ? t.depends_on.length !== 0 : t.depends_on.length !== 1 || t.depends_on[0] !== 1) ||
+        (t.result_hash !== null && (typeof t.result_hash !== 'string' || !/^[a-f0-9]{64}$/.test(t.result_hash))) ||
+        ((t.result_hash !== null) !== (t.job_state === 'SUCCEEDED')) ||
+        (t.job_state === 'QUEUED' && t.attempts !== 0) ||
+        (!['QUEUED','CANCELLED'].includes(t.job_state) && t.attempts !== 1)) throw new Error('schema')
+    return {step:index+1,jobId:t.job_id,state:t.state,jobState:t.job_state,attempts:t.attempts,resultHash:t.result_hash as string|null}
+  })
+  const [first, second] = tasks
+  const projected = second.jobState === 'QUEUED' && first.jobState !== 'SUCCEEDED'
+    ? ['FAILED','CANCELLED'].includes(first.jobState) ? 'BLOCKED' : 'WAITING_DEPENDENCY' : second.jobState
+  if (first.jobId === second.jobId || first.state !== first.jobState || second.state !== projected ||
+      ((second.attempts > 0 || !['QUEUED','CANCELLED'].includes(second.jobState)) && first.jobState !== 'SUCCEEDED') ||
+      raw.all_tasks_succeeded !== tasks.every(t => t.state === 'SUCCEEDED')) throw new Error('schema')
+  return {id:raw.id,project:raw.project,worker:raw.target_worker,paused:raw.paused,globalPaused:raw.global_intake_paused,
+    revision:raw.revision,createdAt:raw.created_at,allSucceeded:raw.all_tasks_succeeded,tasks}
+}
+function parsePlans(value: unknown): Plan[] {
+  const envelope = object(value)
+  if (!envelope || !hasFields(envelope,['ok','plans']) || envelope.ok !== true) throw new Error('schema')
+  const list = envelope.plans
+  if (!Array.isArray(list) || list.length > 50) throw new Error('schema')
+  const plans = list.map(parsePlan)
+  const jobIds = plans.flatMap(p => p.tasks.map(t => t.jobId))
+  if (new Set(plans.map(p => p.id)).size !== plans.length || new Set(jobIds).size !== jobIds.length) throw new Error('schema')
+  return plans
 }
 function decodeReport(value: unknown): Report | null {
   const raw = object(value)
@@ -131,6 +179,9 @@ export function InfinityControl() {
   const [policy, setPolicy] = useState<Policy | null>(null)
   const [jobs, setJobs] = useState<Job[] | null>(null)
   const [detail, setDetail] = useState<Detail | null>(null)
+  const [plans, setPlans] = useState<Plan[] | null>(null)
+  const [planUnsupported,setPlanUnsupported] = useState(false)
+  const [worker,setWorker] = useState('')
   const [project, setProject] = useState('.')
   const [status, setStatus] = useState('Nicht verbunden. Keine automatischen Netzwerkanfragen.')
   useEffect(() => () => {active.current?.abort(); active.current = null; connection.current = null}, [])
@@ -138,7 +189,7 @@ export function InfinityControl() {
   function disconnect() {
     active.current?.abort(); active.current = null; connection.current = null
     if (tokenInput.current) tokenInput.current.value = ''
-    setConnected(false); setBusy(false); setAuthorized(false); setPolicy(null); setJobs(null); setDetail(null)
+    setConnected(false); setBusy(false); setAuthorized(false); setPolicy(null); setJobs(null); setDetail(null); setPlans(null); setPlanUnsupported(false)
     setStatus('Sitzung aus diesem Tab entfernt.')
   }
 
@@ -150,7 +201,7 @@ export function InfinityControl() {
     try { await action(c, op) }
     catch (error) {
       if (active.current !== op) return
-      setPolicy(null); setJobs(null); setDetail(null)
+      setPolicy(null); setJobs(null); setDetail(null); setPlans(null); setPlanUnsupported(false)
       if (error instanceof RequestError && (error.status === 401 || error.status === 403)) { connection.current = null; setConnected(false); setAuthorized(false) }
       setStatus(errorMessage(error) + (mutation ? ' Änderung kann bereits angenommen worden sein.' : ''))
     } finally {
@@ -160,8 +211,11 @@ export function InfinityControl() {
   async function refresh(c: Connection, op: AbortController) {
     const p = parsePolicy(await request(c, op, policyPath))
     const j = parseJobs(await request(c, op, jobPath))
+    let planList: Plan[] | null = null, unsupported = false
+    try { planList = parsePlans(await request(c,op,planPath)) }
+    catch (error) { if (error instanceof RequestError && error.status === 404) unsupported = true; else throw error }
     if (active.current !== op) return
-    setPolicy(p); setJobs(j); setDetail(null); setStatus('Auftragsstatus vom Server bestätigt.'); setConnected(true)
+    setPolicy(p); setJobs(j); setDetail(null); setPlans(planList); setPlanUnsupported(unsupported); setStatus('Auftragsstatus vom Server bestätigt.'); setConnected(true)
   }
   function connect(event: FormEvent) {
     event.preventDefault()
@@ -180,7 +234,11 @@ export function InfinityControl() {
     void perform(async (c, op) => {
       const p = parsePolicy(await request(c, op, policyPath, { paused:!previous.paused, expected_revision:previous.revision }))
       if (active.current !== op) return
-      setPolicy(p); setStatus(`Server bestätigt: ${p.paused ? 'Auftragsannahme pausiert' : 'Auftragsannahme freigegeben'}.`)
+      setPolicy(p)
+      const updatedPlans = plans ? parsePlans(await request(c,op,planPath)) : null
+      if (active.current !== op) return
+      if (updatedPlans) setPlans(updatedPlans)
+      setStatus(`Server bestätigt: ${p.paused ? 'Auftragsannahme pausiert' : 'Auftragsannahme freigegeben'}.`)
     }, true)
   }
   function queue(event: FormEvent) {
@@ -194,6 +252,31 @@ export function InfinityControl() {
       await refresh(c, op)
       if (active.current === op) setStatus(`Auftrag ${id} angenommen. Ausführung durch einen verfügbaren Worker erforderlich.`)
     }, true)
+  }
+  function createPlan(event: FormEvent) {
+    event.preventDefault()
+    if (!policy || policy.paused || !plans || !validProject(project) || !workerIdPattern.test(worker)) return
+    const id = 'plan-' + crypto.randomUUID()
+    const target = worker, targetProject = project
+    void perform(async (c,op) => {
+      const plan = parsePlan(object(await request(c,op,planPath,{id,project:targetProject,target_worker:target}))?.plan)
+      if (plan.id !== id || plan.worker !== target || plan.project !== targetProject) throw new Error('schema')
+      if (active.current !== op) return
+      await refresh(c,op)
+      if (active.current === op) setStatus('Audit-Plan angenommen. Ausführung wird vom Zielworker bestätigt.')
+    },true)
+  }
+  function refreshPlan(plan: Plan, pause?: boolean) {
+    void perform(async (c,op) => {
+      const updated = parsePlan(object(await request(c,op,planPath+'/'+encodeURIComponent(plan.id),
+        pause === undefined ? undefined : {paused:pause,expected_revision:plan.revision}))?.plan)
+      if (updated.id !== plan.id || updated.worker !== plan.worker || updated.project !== plan.project ||
+          updated.createdAt !== plan.createdAt || updated.tasks.some((task,i)=>task.jobId !== plan.tasks[i].jobId) ||
+          updated.revision < plan.revision || (pause !== undefined && (updated.paused !== pause || updated.revision !== plan.revision + 1))) throw new Error('schema')
+      if (active.current !== op) return
+      setPlans(current=>current?.map(p=>p.id===updated.id ? updated : p) ?? null)
+      setStatus(pause === undefined ? 'Audit-Planstatus vom Server bestätigt.' : 'Neue Plan-Zuweisungen vom Server aktualisiert.')
+    },pause !== undefined)
   }
   function inspect(job: Job) {
     void perform(async (c, op) => {
@@ -238,6 +321,33 @@ export function InfinityControl() {
         <input id="infinity-project" value={project} maxLength={160} onChange={event => setProject(event.target.value)} />
         <button type="submit" disabled={busy || policy.paused || !validProject(project)}>Tool Forge-Audit anfordern</button>
       </form>
+    </div>}
+    {planUnsupported && <div className={styles.panel}><h3>Persistente Audit-Pläne</h3><p className={styles.muted}>Dieser Backend-Stand unterstützt die Plan-API noch nicht. Bestehende Tool-Forge-Aufträge bleiben verfügbar.</p></div>}
+    {plans && policy && <div className={styles.panel}>
+      <h3>Persistente Audit-Pläne</h3>
+      <p className={styles.muted}>Zwei echte lokale Prüfaufträge: Werkzeug-Inventar, danach isolierte Python-Syntax. Nur für einen individuell registrierten, autorisierten Worker mit freigegebenem Projekt. Keine Installation oder Release-Freigabe.</p>
+      <form className={styles.form} onSubmit={createPlan}>
+        <label htmlFor="plan-worker">Zielworker-ID (individuell registriert)</label>
+        <input id="plan-worker" value={worker} maxLength={64} onChange={event=>setWorker(event.target.value)} autoComplete="off" spellCheck={false} required />
+        <p className={styles.muted}>Projektpfad: {project}</p>
+        <button type="submit" disabled={busy || policy.paused || !validProject(project) || !workerIdPattern.test(worker)}>Audit-Plan anfordern</button>
+      </form>
+      {!plans.length && <p>Keine Audit-Pläne vorhanden.</p>}
+      {plans.map(plan=><article className={styles.row} key={plan.id} aria-label={'Audit-Plan '+plan.id}>
+        <div><strong>{plan.id}</strong><p className={styles.muted}>Worker: {plan.worker} · Projekt: {plan.project}</p>
+          <p className={styles.state}>{plan.paused ? 'Plan-Zuweisung pausiert' : 'Plan-Zuweisung freigegeben'} · Revision {plan.revision}</p>
+          {plan.globalPaused && <p>Globale Auftragsannahme pausiert.</p>}
+          <ol>{plan.tasks.map(task=><li key={task.jobId}><strong>{task.step===1?'Tool Forge-Inventar':'Isolierte Python-Syntax'}</strong>
+            <p>{planStates[task.state]} · Versuch {task.attempts}/1</p>
+            {task.resultHash && <p className={styles.muted}>Ergebnis-SHA-256: <code>{task.resultHash}</code></p>}
+          </li>)}</ol>
+          <p className={styles.muted}>{plan.allSucceeded?'Beide Audit-Aufgaben abgeschlossen.':'Audit-Abschluss nicht bestätigt.'} Keine Release-Freigabe. Bereits laufende Prozesse werden durch Pause nicht beendet.</p>
+          <div className={styles.controls}>
+            <button type="button" className={styles.alt} disabled={busy} onClick={()=>refreshPlan(plan)}>Planstatus laden</button>
+            <button type="button" disabled={busy} onClick={()=>refreshPlan(plan,!plan.paused)}>{plan.paused?'Plan fortsetzen':'Plan pausieren'}</button>
+          </div>
+        </div>
+      </article>)}
     </div>}
     {jobs && <div className={styles.panel}>
       <h3>Infinity-Aufträge</h3><p className={styles.muted}>Letzte bestätigte Auftragsliste (bis zu 100 Serveraufträge, gefiltert nach Infinity-Typ).</p>
