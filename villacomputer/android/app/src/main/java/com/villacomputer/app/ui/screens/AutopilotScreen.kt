@@ -109,6 +109,7 @@ private fun AutopilotLive(vm: VillaViewModel) {
                 }, enabled = !busy && jobs != null, modifier = Modifier.fillMaxWidth()) { Text("Neuen Ressourcen-Audit anfordern") }
             }
         }
+        item(key = "tool-forge") { ToolForgePanel(vm) }
         item {
             CompactCard {
                 Text("Auftragssteuerung", fontWeight = FontWeight.Bold)

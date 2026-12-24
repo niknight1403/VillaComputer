@@ -1,0 +1,40 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/job_state.php';
+function must(bool $value, string $what): void { if (!$value) throw new RuntimeException($what); }
+function refused(callable $fn): bool { try {$fn(); return false;} catch (JobTransitionException $e) {return true;} }
+$pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$store = new JobStore($pdo);
+$kind = 'tool_forge_audit';
+$store->create('forge',1,100,1,$kind,['project'=>'fixture']);
+$store->create('legacy',2,100,1,'file_analysis',[]);
+must(refused(fn()=> $store->create('invalid',1,100,1,$kind,['project'=>'../secret'])), 'traversal');
+must(refused(fn()=> $store->create('invalid',2,100,1,$kind,[])), 'attempt cap');
+must(!vc_infinity_payload_valid('sandbox_run',['profile'=>'sh'],1), 'arbitrary script refused');
+must(!vc_infinity_payload_valid('mesh_inference',['mode'=>'cascade','capability'=>'chat','prompt'=>'hello','token'=>'no'],1), 'credentials not accepted as properties');
+must(!vc_infinity_payload_valid('mesh_inference',['mode'=>'cascade','capability'=>'chat','prompt'=>'Bearer '.str_repeat('x',16)],1), 'credential prompt refused');
+must(vc_infinity_payload_valid('mesh_inference',['mode'=>'fan_out','tasks'=>[['capability'=>'review','prompt'=>'fixed fixture']]],1), 'valid fanout');
+$paused = vc_infinity_set_policy($pdo,true,0,1,100);
+must($paused['paused'] && $paused['revision'] === 1 && !$paused['running_jobs_stopped'], 'truthful kill gate');
+must(refused(fn()=>vc_infinity_set_policy($pdo,false,0,1,101)), 'stale revision');
+must(refused(fn()=> $store->create('paused',1,101,1,$kind,[])), 'paused submission');
+must(refused(fn()=> $store->applyWorkerEvent('direct','forge',JOB_EVENT_LEASE,'worker',101)), 'paused direct lease');
+must($store->claimNext('worker',[$kind],101) === null, 'paused ordinary claim');
+must($store->claimNext('worker',[$kind,'file_analysis'],101)['id'] === 'legacy', 'legacy queue unaffected');
+$store->applyWorkerEvent('legacy-start','legacy',JOB_EVENT_STARTED,'worker',102);
+$store->saveCheckpoint('legacy','worker',1,['next'=>1],103);
+$store->saveCheckpoint('legacy','worker',2,['next'=>2],104);
+must((int)$store->latestCheckpoint('legacy')['seq'] === 2, 'resume latest');
+must(refused(fn()=> $store->applyWorkerEvent('stale','legacy',JOB_EVENT_FINISHED,'worker',162,['ok'=>true,'result'=>['n'=>1]])), 'expired result refused');
+$recovered = $store->claimNext('fresh',['file_analysis'],162);
+must($recovered['id'] === 'legacy' && (int)$recovered['attempts'] === 2, 'claim recovers expired lease');
+$resumed = vc_infinity_set_policy($pdo,false,1,1,163);
+must(!$resumed['paused'] && $resumed['revision'] === 2, 'resume');
+must(refused(fn()=> $store->applyWorkerEvent('bad-duration','forge',JOB_EVENT_LEASE,'worker',163,['lease_seconds'=>3601])), 'direct lease length');
+$store->applyWorkerEvent('forge-lease','forge',JOB_EVENT_LEASE,'worker',163);
+must(refused(fn()=> $store->applyWorkerEvent('forge-lease','forge',JOB_EVENT_LEASE,'intruder',163)), 'event replay worker bound');
+$store->applyWorkerEvent('forge-start','forge',JOB_EVENT_STARTED,'worker',164);
+$store->applyWorkerEvent('forge-finish','forge',JOB_EVENT_FINISHED,'worker',165,['ok'=>true,'result'=>['status'=>'OK']]);
+must(refused(fn()=> $store->applyWorkerEvent('forge-replay','forge',JOB_EVENT_FINISHED,'intruder',166,['ok'=>true,'result'=>['status'=>'OK']])), 'different worker result replay');
+must($store->applyWorkerEvent('forge-replay','forge',JOB_EVENT_FINISHED,'worker',166,['ok'=>true,'result'=>['status'=>'OK']])['state']===JOB_SUCCEEDED, 'owner result replay');
+echo "Infinity policy and lease tests passed\n";

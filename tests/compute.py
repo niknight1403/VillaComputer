@@ -229,6 +229,22 @@ def run(directory, shared, source_site, worker_path):
         assert tools['result']['result']['scripts'] == ['build'], tools['result']
         print('Tool smithy: empty workspace reported honestly, real manifest detected.', flush=True)
 
+        call('jobs/infinity-policy', expected=401)
+        state = call('jobs/infinity-policy', token=token)['policy']
+        assert state['paused'] is False
+        call('jobs/infinity-policy', dict(paused=True, expected_revision=state['revision']), token)
+        call('jobs', dict(id='paused-forge', kind='tool_forge_audit', payload={}, max_attempts=1), token, 409)
+        call('jobs/infinity-policy', dict(paused=False, expected_revision=state['revision']), token, 409)
+        state = call('jobs/infinity-policy', token=token)['policy']
+        call('jobs/infinity-policy', dict(paused=False, expected_revision=state['revision']), token)
+        call('jobs', dict(id='invalid-forge', kind='tool_forge_audit', payload={'project':'../outside'}, max_attempts=1), token, 422)
+        forge = run_kind('integration-forge', 'tool_forge_audit', {'project':'toolfixture'}, {})
+        assert forge['state'] == 'SUCCEEDED'
+        assert forge['result']['status'] == 'OK' and forge['result']['install_performed'] is False
+        assert any(t['id'] == 'node' for t in forge['result']['tools'])
+        print('Infinity Tool Forge: authenticated worker audit and durable intake gate confirmed.', flush=True)
+
+
         # Rehearse on private fresh paths, never replace the running database.
         vault = Path(directory) / 'restore-rehearsal'
         vault.mkdir(mode=0o700)

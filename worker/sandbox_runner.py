@@ -1,0 +1,368 @@
+"""Bounded, opt-in, offline development checks. Never execute on the host as fallback.
+
+First supported profiles use the system Python only. The runner is deliberately
+not a general command runner or dependency installer. The project is copied by
+file descriptor into a temporary snapshot, and never mounted directly writable.
+"""
+import errno
+import hashlib
+import os
+import platform
+import selectors
+import signal
+import stat
+import struct
+import subprocess
+import tempfile
+import time
+
+BWRAP = '/usr/bin/bwrap'
+PRLIMIT = '/usr/bin/prlimit'
+PYTHON = '/usr/bin/python3'
+MAX_ENTRIES = 5000
+MAX_DEPTH = 20
+MAX_SOURCE_BYTES = 32 * 1024 * 1024
+MAX_FILE_BYTES = 2 * 1024 * 1024
+MAX_OUTPUT_BYTES = 256 * 1024
+TIMEOUT_SECONDS = 40
+PREFLIGHT_SECONDS = 8
+SKIP = {'node_modules', 'vendor', 'build', 'dist', '__pycache__', 'target', 'venv'}
+SECRET_EXT = ('.pem', '.key', '.p12', '.pfx', '.jks', '.keystore')
+READY = b'VC_SANDBOX_READY_v1\n'
+
+# Fixed code, not interpolated from the job or supplied by the repository.
+PREFLIGHT = '''import os, socket
+assert os.geteuid() != 0
+assert not os.path.exists('/home')
+assert not os.path.exists('/etc/shadow')
+assert set(os.environ) <= {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_CTYPE'}
+try:
+    socket.socket()
+except PermissionError:
+    pass
+else:
+    raise SystemExit(90)
+try:
+    pid = os.fork()
+except PermissionError:
+    pass
+else:
+    if pid == 0:
+        os._exit(91)
+    os.waitpid(pid, 0)
+    raise SystemExit(92)
+for location in ('/project/.vc-write-probe', '/.vc-write-probe'):
+    try:
+        open(location, 'wb').close()
+    except OSError:
+        pass
+    else:
+        raise SystemExit(93)
+with open('/tmp/.vc-write-probe', 'wb') as handle:
+    handle.write(b'probe')
+os.unlink('/tmp/.vc-write-probe')
+print('VC_SANDBOX_READY_v1')
+'''
+PROFILES = {
+    'python-unittest': '''import sys, unittest
+sys.path.insert(0, '/project')
+suite = unittest.defaultTestLoader.discover('/project/tests')
+if suite.countTestCases() < 1:
+    raise SystemExit(5)
+result = unittest.TextTestRunner(verbosity=1).run(suite)
+raise SystemExit(0 if result.testsRun > 0 and result.wasSuccessful() else 1)
+''',
+    'python-syntax': '''from pathlib import Path
+files = list(Path('/project').rglob('*.py'))
+if not files:
+    raise SystemExit(5)
+for path in files:
+    compile(path.read_bytes(), str(path), 'exec')
+print('Python source files checked:', len(files))
+''',
+}
+
+
+class InputLimit(Exception):
+    pass
+
+
+class InvalidProject(Exception):
+    pass
+
+
+def _project_parts(project):
+    if (not isinstance(project, str) or not project or len(project) > 1024
+            or '\x00' in project or os.path.isabs(project)):
+        raise InvalidProject()
+    if project == '.':
+        return []
+    parts = project.split('/')
+    if any(part in ('', '.', '..') for part in parts) or len(parts) > MAX_DEPTH:
+        raise InvalidProject()
+    return parts
+
+
+def _open_project(base, project):
+    # The operator's base is trusted configuration; each job path component is
+    # opened relative to its parent fd with NOFOLLOW. No check/use path race.
+    parts = _project_parts(project)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(os.path.realpath(base), flags)
+    try:
+        for part in parts:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _skip(name):
+    return (name.startswith('.') or name.lower() in SKIP
+            or name.lower().endswith(SECRET_EXT)
+            or name.lower() in {'credentials.json', 'secrets.json'})
+
+
+def _snapshot(fd, destination, budget, depth=0):
+    if depth > MAX_DEPTH:
+        raise InputLimit()
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            budget['entries'] += 1
+            if budget['entries'] > MAX_ENTRIES:
+                raise InputLimit()
+            name = entry.name
+            if _skip(name):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            output = os.path.join(destination, name)
+            if stat.S_ISDIR(info.st_mode):
+                child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
+                                dir_fd=fd)
+                try:
+                    os.mkdir(output, 0o700)
+                    _snapshot(child, output, budget, depth + 1)
+                finally:
+                    os.close(child)
+            elif stat.S_ISREG(info.st_mode):
+                child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC,
+                                dir_fd=fd)
+                with os.fdopen(child, 'rb') as handle:
+                    actual = os.fstat(handle.fileno())
+                    # Reject hardlink aliases and file-type swaps, including devices/FIFOs.
+                    if not stat.S_ISREG(actual.st_mode) or actual.st_nlink != 1:
+                        raise InvalidProject()
+                    if actual.st_size > MAX_FILE_BYTES:
+                        raise InputLimit()
+                    data = handle.read(MAX_FILE_BYTES + 1)
+                    if len(data) > MAX_FILE_BYTES or budget['bytes'] + len(data) > MAX_SOURCE_BYTES:
+                        raise InputLimit()
+                    # A moving source cannot be bound to a reliable result.
+                    end = os.fstat(handle.fileno())
+                    if (actual.st_size, actual.st_mtime_ns, actual.st_ctime_ns) != (
+                            end.st_size, end.st_mtime_ns, end.st_ctime_ns) or len(data) != end.st_size:
+                        raise InvalidProject()
+                with open(output, 'xb') as copy:
+                    copy.write(data)
+                budget['files'] += 1
+                budget['bytes'] += len(data)
+            # Symlinks and special files are intentionally never copied.
+
+
+def _trusted_system_file(path):
+    actual = os.path.realpath(path)
+    if not actual.startswith('/usr/bin/'):
+        return None
+    try:
+        info = os.stat(actual)
+        if (not stat.S_ISREG(info.st_mode) or info.st_mode & (stat.S_ISUID | stat.S_ISGID)
+                or not os.access(actual, os.X_OK)):
+            return None
+        # Operator-installed, not changeable by this unprivileged worker. The
+        # owner may be remapped by a container; do not rely on PATH or uid=0 only.
+        for candidate in (actual, '/usr/bin', '/usr'):
+            item = os.stat(candidate)
+            if item.st_uid == os.geteuid() or item.st_mode & 0o022 or os.access(candidate, os.W_OK):
+                return None
+        return actual
+    except OSError:
+        return None
+
+
+def _trusted_runtime_dirs():
+    try:
+        for path in ('/usr/lib', '/usr/lib64'):
+            if path.endswith('lib64') and not os.path.isdir(path):
+                continue
+            item = os.stat(path)
+            if (not stat.S_ISDIR(item.st_mode) or item.st_uid == os.geteuid()
+                    or item.st_mode & 0o022 or os.access(path, os.W_OK)):
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def _seccomp_program():
+    """Classic BPF: deny process/thread creation and sockets after sandbox setup.
+
+    This is a supplemental bound for the deliberately single-process profiles,
+    not a substitute for kernel namespaces. Unknown architectures fail closed.
+    """
+    machine = platform.machine().lower()
+    if machine in ('x86_64', 'amd64'):
+        arch = 0xc000003e
+        denied = (41, 53, 56, 57, 58, 272, 308, 425, 426, 427, 435)
+    elif machine in ('aarch64', 'arm64'):
+        arch = 0xc00000b7
+        denied = (97, 198, 199, 220, 268, 425, 426, 427, 435)
+    else:
+        return None
+    # struct sock_filter: code,u8 jt,u8 jf,u32 k in native endian.
+    kill, allow = 0x80000000, 0x7fff0000
+    reject = 0x00050000 | errno.EPERM
+    code = [
+        (0x20, 0, 0, 4),  # Load audit architecture.
+        (0x15, 1, 0, arch), (0x06, 0, 0, kill),
+        (0x20, 0, 0, 0),  # Load syscall number.
+        (0x45, 0, 1, 0x40000000), (0x06, 0, 0, kill),  # x32 ABI bypass.
+    ]
+    for number in denied:
+        code.extend(((0x15, 0, 1, number), (0x06, 0, 0, reject)))
+    code.append((0x06, 0, 0, allow))
+    return b''.join(struct.pack('=HBBI', *line) for line in code)
+
+
+def _command(snapshot, python, bwrap, prlimit, fd, code):
+    command = [prlimit, '--as=536870912:536870912', '--cpu=30:30',
+               '--fsize=8388608:8388608', '--nofile=64:64', '--core=0:0', '--',
+               bwrap, '--unshare-all', '--unshare-user', '--disable-userns',
+               '--uid', str(os.geteuid()), '--gid', str(os.getegid()),
+               '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+               '--ro-bind', '/usr/lib', '/usr/lib', '--symlink', 'usr/lib', '/lib']
+    if os.path.isdir('/usr/lib64'):
+        command.extend(('--ro-bind', '/usr/lib64', '/usr/lib64', '--symlink', 'usr/lib64', '/lib64'))
+    command.extend(('--ro-bind', python, python, '--dev', '/dev', '--proc', '/proc',
+                    '--size', str(16 * 1024 * 1024), '--tmpfs', '/tmp',
+                    '--ro-bind', snapshot, '/project', '--chdir', '/project',
+                    '--clearenv', '--setenv', 'PATH', '/usr/bin', '--setenv', 'HOME', '/tmp',
+                    '--setenv', 'TMPDIR', '/tmp', '--setenv', 'LANG', 'C',
+                    '--remount-ro', '/dev', '--remount-ro', '/proc', '--remount-ro', '/',
+                    '--seccomp', str(fd), '--', python, '-I', '-B', '-c', code))
+    return command
+
+
+def _collect(command, fd, timeout, *, preflight=False):
+    """Count/hash a bounded stream; never return untrusted stdout/stderr."""
+    process = subprocess.Popen(command, env={'PATH': '/usr/bin', 'LANG': 'C'},
+                               cwd='/', stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, close_fds=True, pass_fds=(fd,),
+                               start_new_session=True)
+    digest = hashlib.sha256()
+    count = 0
+    probe = b''
+    status = 'OK'
+    deadline = time.monotonic() + timeout
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    status = 'TIMEOUT'
+                    break
+                data = os.read(process.stdout.fileno(), min(8192, MAX_OUTPUT_BYTES + 1 - count))
+                if not data:
+                    break
+                keep = data[:MAX_OUTPUT_BYTES - count]
+                digest.update(keep)
+                count += len(keep)
+                if preflight:
+                    probe += keep  # Only the fixed, operator-provided preflight script.
+                if len(data) > len(keep):
+                    status = 'OUTPUT_LIMIT'
+                    break
+        if status == 'OK':
+            try:
+                process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                status = 'TIMEOUT'
+        if status == 'OK' and process.returncode != 0:
+            status = 'FAILED'
+    finally:
+        if process.poll() is None:
+            # Kill bwrap and its launcher. --die-with-parent and PID namespace
+            # teardown ensure the sandbox command has no surviving process tree.
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        process.stdout.close()
+        process.wait(timeout=3)
+    return {'status': status, 'exit_code': process.returncode, 'output_bytes': count,
+            'output_sha256': digest.hexdigest()}, probe
+
+
+def run_profile(profile, project='.', base=None):
+    """Execute a fixed profile only if explicit opt-in and preflight pass."""
+    started = time.monotonic()
+    def finish(status, **extra):
+        return {'status': status, 'profile': profile if isinstance(profile, str) and profile in PROFILES else None,
+                'duration_ms': round((time.monotonic() - started) * 1000), **extra}
+    if not isinstance(profile, str) or profile not in PROFILES:
+        return finish('INVALID_PROFILE')
+    if os.environ.get('VC_SANDBOX_ENABLE') != '1':
+        return finish('BLOCKED_OPT_IN')
+    try:
+        _project_parts(project)
+    except InvalidProject:
+        return finish('OUTSIDE_WORKSPACE')
+    base = base or os.environ.get('VC_WORKSPACE')
+    if not base:
+        return finish('OUTSIDE_WORKSPACE')
+    if platform.system() != 'Linux' or os.geteuid() == 0:
+        return finish('SANDBOX_UNAVAILABLE', detail='Requires an unprivileged Linux worker')
+    filters = _seccomp_program()
+    try:
+        binaries = [_trusted_system_file(path) for path in (PYTHON, BWRAP, PRLIMIT)]
+    except OSError:
+        binaries = []
+    if not filters or not binaries or not all(binaries) or not _trusted_runtime_dirs():
+        return finish('SANDBOX_UNAVAILABLE', detail='Trusted system toolchain or architecture unavailable')
+    try:
+        root_fd = _open_project(base, project)
+    except (OSError, InvalidProject):
+        return finish('NOT_A_DIRECTORY')
+    budget = {'files': 0, 'entries': 0, 'bytes': 0}
+    try:
+        with tempfile.TemporaryDirectory(prefix='vc-sandbox-', dir='/tmp') as snapshot:
+            try:
+                _snapshot(root_fd, snapshot, budget)
+            except InputLimit:
+                return finish('INPUT_LIMIT')
+            except (InvalidProject, OSError):
+                return finish('FAILED', detail='Cannot safely snapshot project')
+            try:
+                with tempfile.TemporaryFile(dir='/tmp') as seccomp:
+                    seccomp.write(filters)
+                    seccomp.flush()
+                    seccomp.seek(0)
+                    cmd = _command(snapshot, *binaries, seccomp.fileno(), PREFLIGHT)
+                    check, probe = _collect(cmd, seccomp.fileno(), PREFLIGHT_SECONDS, preflight=True)
+                    if check['status'] != 'OK' or probe != READY:
+                        return finish('SANDBOX_UNAVAILABLE', detail='Isolation preflight failed; no repository code executed')
+                    seccomp.seek(0)
+                    cmd = _command(snapshot, *binaries, seccomp.fileno(), PROFILES[profile])
+                    result, _ = _collect(cmd, seccomp.fileno(), TIMEOUT_SECONDS)
+                    status = result.pop('status')
+                    return finish(status, sandbox='bubblewrap', isolation_preflight='PASS',
+                                  source_files=budget['files'], source_bytes=budget['bytes'], **result)
+            except (OSError, subprocess.SubprocessError):
+                return finish('SANDBOX_UNAVAILABLE', detail='Isolated process could not be completed')
+    except OSError:
+        return finish('FAILED', detail='Cannot create private scratch directory')
+    finally:
+        os.close(root_fd)

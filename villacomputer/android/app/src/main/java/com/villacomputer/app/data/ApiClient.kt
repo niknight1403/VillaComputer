@@ -102,6 +102,24 @@ object ApiClient {
         return executeCancellable(client.newCall(request), ::readJson)
     }
 
+    // Bounded, read-only audit transport. Do not retain arbitrary remote error
+    // strings or an oversized response body in the client or UI.
+    internal suspend fun getBounded(baseUrl: String, route: String, token: String, maxBytes: Int): String {
+        require(maxBytes in 1..262144)
+        val request = Request.Builder().url(buildRouteUrl(baseUrl, route))
+            .applyAuth(token).get().build()
+        return executeCancellable(http.newCall(request)) { readBoundedJson(it, maxBytes) }
+    }
+
+    internal suspend fun postBounded(baseUrl: String, route: String, token: String, payload: String, maxBytes: Int): String {
+        require(maxBytes in 1..262144)
+        val request = Request.Builder().url(buildRouteUrl(baseUrl, route))
+            .applyAuth(token).post(payload.toRequestBody(JSON_MEDIA)).build()
+        // Do not automatically replay a mutation after a lost connection.
+        val client = http.newBuilder().retryOnConnectionFailure(false).build()
+        return executeCancellable(client.newCall(request)) { readBoundedJson(it, maxBytes) }
+    }
+
     private fun readJson(response: Response): String {
         val body = response.body?.string().orEmpty()
         if (!response.isSuccessful) throw IOException(extractErrorMessage(response.code, body))

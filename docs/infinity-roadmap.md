@@ -1,0 +1,39 @@
+# VillaComputer ∞ — production acceptance roadmap
+
+Base: `9a44b8b22e46b749170760e5c7dc6cd8301a2efb` (main, merge #86), audit 2026-12-24. The preceding 100-sprint programme remains separate; do not mark sprints complete from these changes. Production state is not inferred from a green CI result. Historical PROJECT_STATE.md and release gate remain historical evidence.
+
+## Existing functionality and limits
+
+- PHP/PDO SQLite stores actual authenticated worker jobs, lease/checkpoint events, resource audits, optimization review/policy and enrolled devices. The two backend source trees must remain identical. Projects CRUD is owner-scoped, but the build endpoint deliberately returns `BUILD_RUNNER_NOT_CONFIGURED`. No GitHub source-authorization mapping or production repository runner yet exists.
+- Python supports file analysis, explicitly enabled external inference, resource audit, free-route manifest audit and fixed tool execution. Existing Experiential free and credit paths stay separate; the new local mesh cannot silently use credits. Provider/runtime availability remains account-specific.
+- Compose Android plus Next.js Web. Existing mobile optimization and worker controls have genuine API paths. Most prior web inventory is local/static; empty topology/cost fields are not live cluster evidence.
+- Previous release is `v1.0.1-beta.4`, prerelease/debug signing, not production signing. Earlier exact main CI passed PHP, Android and offline emulator (run 51252943934). The earlier live check explicitly did not prove the deployed revision; the web workflow was not triggered for that exact SHA. These are historical outcomes only.
+
+## Ordered work items and acceptance gates
+
+| Priority | Task | Acceptance | Candidate scope |
+|---|---|---|---|
+| P0 | Fix recovery, replay & pause boundaries | latest checkpoint, bounded expiry on fresh claim, stale result/replay rejected, admin revision-bound intake pause, site/work parity, PHP tests + packaged worker integration | implemented; new PHP/CI gates still required |
+| P0 | Private durable MasterAgent | role registry distinguishes executable vs unavailable, bounded DAG, local SQLite leases, restart/stop/retry evidence, real audit actions | source CLI only; server integration and write-capable roles still open |
+| P0 | Tool Forge | verify versions/fingerprints without repository scripts, classify absent/untrusted, worker result and API UI | read-only audit; actual installation/update/rollback deliberately not enabled |
+| P1 | Strict-free mesh | numeric-loopback local model digest, explicit data and route opt-in, deadline/parallel slots/failover tests, real local inference | local HTTP fixture tests; actual Ollama inference and provider quotas not verified |
+| P1 | Isolated fixed-profile runner | rootless namespaces and checked no network or credentials, bounded source/output/time; fail closed | implementation for Python syntax/unittest; host denies isolation preflight, actual build/test runner not accepted |
+| P1 | Development Center | authorized API, genuine job state, control and tool report, responsive UI, no stored token in web | incremental tool intake/status; complete editor/terminal/PR/releases and live production acceptance open |
+| P2 | Authorized repo checkout, manifests & deps | explicit repo allowlist; isolated pinned tools and artifact provenance; whitelist repository credentials only to GitHub | NOT STARTED; no arbitrary host command or automatic external data transfer |
+| P2 | Plugin/MCP lifecycle | attest approved manifests, versions, capability allowlist, isolated health/rollback | NOT STARTED; external configuration needs operator review |
+| P2 | Real build/repair pipeline | isolated actual tool install/build/test, trusted source edit plan, fault recovery, independent regression verification | BLOCKED pending authorized isolated execution, no fake success |
+| P3 | Two independent complete repo E2E cycles | separately authorized test repo, real bug, patch, build/test, PR, CI on exact revision, artifacts and checksums | NOT STARTED for full pipeline; local read-only fixtures are not E2E |
+| P3 | Release | above gates, exact green PHP/worker/web/Android CI, emulator UI, independent leak scan, live revision, authorized signing identity | BLOCKED; no main merge or release solely on local success |
+
+## Controls and operations
+
+The new `/api/v1/jobs/infinity-policy` endpoint (admin GET/POST) exposes durable revision-based new-job intake. POST `{ "paused": true, "expected_revision": <current> }` stops new Infinity submissions and claims (including direct lease events); it does not kill a running host process or alter legacy queues. The response explicitly says `running_jobs_stopped:false`. To resume, fetch the revision and post `paused:false`. New job kinds are `tool_forge_audit`, `mesh_inference`, `sandbox_run`. Single-attempt admission and explicit worker capability registration. Mesh only with verified local configuration and job-data permission; sandbox only with worker opt-in and successful preflight. Unknown or absent provider/runner access stays blocked. Local master plan has its own persistent stop/pause because it is an independent source-mode coordinator, not yet remotely controllable.
+
+Do not equate role definitions with agents, audit jobs with builds, synthetic transport with actual model replies, offline emulator with actual device, or debug signing with production signing. No automatic credit route, cloud GPU activation, private code disclosure or destructive production operation. No test suppression. No new spend.
+
+## Local candidate verification (2026-12-24)
+
+- 156 Python worker tests plus 44 packaging/script tests executed successfully (200 total). This includes local loopback mesh transport faults, actual fixed tool probes, SQLite plan restart and sandbox refusal tests. Two separate CLI invocations against a private fresh fixture resumed the same persisted plan and completed its five actual read-only audit tasks. Eight role definitions map to five implemented audit capabilities; twelve remain unavailable. This is not the required two full repo-development E2E executions.
+- PHP source parity, `git diff --check`, JavaScript browser-test syntax, isolated strict TypeScript for the new component, JVM-level Kotlin protocol and bounded-body checks passed. The full PHP/SQLite HTTP suite, exact Next production build and Android Gradle/emulator suite are **UNVERIFIED** locally (required runtimes/dependencies missing); CI must verify them on this exact revision.
+- Rootless Bubblewrap preflight returned `SANDBOX_UNAVAILABLE` because network namespace initialization was refused by the host. No insecure fallback or repo code execution occurred. No local Ollama daemon/model was available. No additional cost or external provider usage was initiated.
+- Focused diff scan found no matches for common private-key/API-token patterns; this is not a full secret-scanner/SCA pass. The local archive verifier proves bytes against a named revision, not deployment.

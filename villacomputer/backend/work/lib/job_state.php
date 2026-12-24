@@ -22,6 +22,8 @@ declare(strict_types=1);
  * QUEUED, or to FAILED when no attempts are left.
  */
 
+require_once __DIR__ . '/infinity_policy.php';
+
 const JOB_QUEUED = 'QUEUED';
 const JOB_LEASED = 'LEASED';
 const JOB_RUNNING = 'RUNNING';
@@ -87,7 +89,10 @@ function job_next_state(string $state, string $event, array $data = []): string 
             if ($state === JOB_CANCEL_REQUESTED) return JOB_CANCELLED;
             break;
         case JOB_EVENT_EXPIRE:
-            if ($state === JOB_LEASED || $state === JOB_RUNNING || $state === JOB_CANCEL_REQUESTED) {
+            // Never hand a cancellation back to a later worker. This ends the
+            // lease, not a claim that the old host process has been killed.
+            if ($state === JOB_CANCEL_REQUESTED) return JOB_CANCELLED;
+            if ($state === JOB_LEASED || $state === JOB_RUNNING) {
                 $attemptsLeft = (int)($data['attempts_left'] ?? 0);
                 return $attemptsLeft > 0 ? JOB_QUEUED : JOB_FAILED;
             }
@@ -159,6 +164,7 @@ final class JobStore {
             )'
         );
         $this->migrate();
+        vc_infinity_schema($this->pdo);
         $this->pdo->exec("CREATE TABLE IF NOT EXISTS optimization_dispatch_history (
             revision INTEGER PRIMARY KEY AUTOINCREMENT,
             action TEXT NOT NULL CHECK(action IN ('apply','rollback')),
@@ -347,6 +353,9 @@ final class JobStore {
         if (self::isCreditJob(['kind' => $kind, 'payload' => $payload]) && $maxAttempts !== 1) {
             throw new JobTransitionException('Astra credit jobs require exactly one attempt');
         }
+        if (!vc_infinity_payload_valid($kind, $payload, $maxAttempts)) {
+            throw new JobTransitionException('Invalid Infinity job payload or attempt budget');
+        }
         $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if ($encoded === false || strlen($encoded) > 16384) {
             throw new JobTransitionException('Job payload must be JSON under 16 KiB');
@@ -355,7 +364,16 @@ final class JobStore {
             'INSERT INTO jobs (id, state, attempts, max_attempts, updated_at, owner_user_id, kind, payload)
              VALUES (?, ?, 0, ?, ?, ?, ?, ?)'
         );
-        $stmt->execute([$jobId, JOB_QUEUED, max(1, $maxAttempts), $now, $ownerUserId, $kind, $encoded]);
+        if (vc_infinity_kind($kind)) {
+            $this->pdo->exec('BEGIN IMMEDIATE');
+            try {
+                if (vc_infinity_policy($this->pdo)['paused']) throw new JobTransitionException('Infinity intake paused');
+                $stmt->execute([$jobId, JOB_QUEUED, max(1, $maxAttempts), $now, $ownerUserId, $kind, $encoded]);
+                $this->pdo->exec('COMMIT');
+            } catch (Throwable $e) { $this->pdo->exec('ROLLBACK'); throw $e; }
+        } else {
+            $stmt->execute([$jobId, JOB_QUEUED, max(1, $maxAttempts), $now, $ownerUserId, $kind, $encoded]);
+        }
     }
 
     /**
@@ -423,13 +441,16 @@ final class JobStore {
     public function applyWorkerEvent(string $eventId, string $jobId, string $type, string $workerId, int $now, array $data = []): array {
         $this->pdo->beginTransaction();
         try {
-            $seen = $this->pdo->prepare('SELECT 1 FROM job_events WHERE event_id = ?');
+            $seen = $this->pdo->prepare('SELECT job_id,worker_id,type FROM job_events WHERE event_id = ?');
             $seen->execute([$eventId]);
             $job = $this->get($jobId);
             if ($job === null) {
                 throw new JobTransitionException("Unknown job '$jobId'");
             }
-            if ($seen->fetchColumn() !== false) {
+            $previous = $seen->fetch(PDO::FETCH_ASSOC);
+            if ($previous !== false) {
+                if ($previous['job_id'] !== $jobId || ($previous['worker_id'] ?? '') !== $workerId || $previous['type'] !== $type)
+                    throw new JobTransitionException('Event identity mismatch');
                 $this->pdo->commit();
                 return $job;
             }
@@ -441,6 +462,9 @@ final class JobStore {
                 $resultHash = $this->resultHash($data['result'] ?? null);
                 if ($resultHash !== null && $job['result_hash'] === $resultHash
                     && in_array($job['state'], [JOB_SUCCEEDED, JOB_FAILED], true)) {
+                    $finished = $this->pdo->prepare('SELECT worker_id FROM job_events WHERE job_id = ? AND type = ? AND to_state = ? ORDER BY rowid DESC LIMIT 1');
+                    $finished->execute([$jobId, JOB_EVENT_FINISHED, JOB_SUCCEEDED]);
+                    if ($finished->fetchColumn() !== $workerId) throw new JobTransitionException('Result replay from non-owner');
                     $this->pdo->commit();
                     return $job;
                 }
@@ -451,6 +475,18 @@ final class JobStore {
             }
 
             $from = (string)$job['state'];
+            if ($type === JOB_EVENT_EXPIRE) {
+                if ($job['lease_expires_at'] === null || (int)$job['lease_expires_at'] >= $now)
+                    throw new JobTransitionException('Lease has not expired');
+            } elseif ($type === JOB_EVENT_LEASE) {
+                $seconds = $data['lease_seconds'] ?? 60;
+                if (!is_int($seconds) || $seconds < 5 || $seconds > 3600) throw new JobTransitionException('Invalid lease duration');
+            } elseif ($from !== JOB_QUEUED && ($job['lease_expires_at'] === null || (int)$job['lease_expires_at'] < $now)) {
+                throw new JobTransitionException('Lease has expired');
+            }
+            if ($type === JOB_EVENT_LEASE && vc_infinity_kind($job['kind']) && vc_infinity_policy($this->pdo)['paused']) {
+                throw new JobTransitionException('Infinity intake paused');
+            }
             if ($type === JOB_EVENT_LEASE && $this->workerPaused($workerId)) {
                 throw new JobTransitionException('Worker-Auftragsannahme pausiert.');
             }
@@ -597,12 +633,18 @@ final class JobStore {
             return null;
         }
         $wanted = array_keys($wanted);
+        // Recover abandoned work before selecting a fresh lease. An expiry
+        // candidate is revalidated transactionally, including concurrent renewal.
+        $this->expireLeases($now);
 
         $this->pdo->exec('BEGIN IMMEDIATE');
         try {
             if ($this->workerPaused($workerId)) {
                 $this->pdo->exec('COMMIT');
                 return null;
+            }
+            if (vc_infinity_policy($this->pdo)['paused']) {
+                $wanted = array_values(array_filter($wanted, static fn(string $kind): bool => !vc_infinity_kind($kind)));
             }
             if ($this->fileAnalysisAtCapacity() || $this->workerUnderPressure($workerId, $now)) {
                 $wanted = array_values(array_filter($wanted, static fn(string $kind): bool => $kind !== 'file_analysis'));
@@ -697,6 +739,13 @@ final class JobStore {
         return $stmt->fetchAll();
     }
 
+    /** Latest checkpoint for worker resume; history remains chronological. */
+    public function latestCheckpoint(string $jobId): ?array {
+        $stmt = $this->pdo->prepare('SELECT seq, data, worker_id, created_at FROM job_checkpoints WHERE job_id = ? ORDER BY seq DESC LIMIT 1');
+        $stmt->execute([$jobId]);
+        return $stmt->fetch() ?: null;
+    }
+
     /** Failed jobs that used up every attempt and wait for a human decision. */
     public function deadLetters(int $limit = 100): array {
         $stmt = $this->pdo->prepare(
@@ -720,6 +769,7 @@ final class JobStore {
             if (self::isCreditJob($job)) {
                 throw new JobTransitionException('Astra credit jobs cannot be requeued; reconcile usage and create a new job explicitly');
             }
+            if (vc_infinity_kind($job['kind'])) throw new JobTransitionException('Infinity jobs require a new explicit submission');
             if ($job['state'] !== JOB_FAILED || $job['dead_lettered_at'] === null) {
                 throw new JobTransitionException("Only dead-lettered jobs can be requeued, not state '{$job['state']}'");
             }
@@ -742,13 +792,21 @@ final class JobStore {
     /** Expire leases whose worker went silent. Returns the number of jobs changed. */
     public function expireLeases(int $now): int {
         $stmt = $this->pdo->prepare(
-            'SELECT id FROM jobs WHERE state IN (?, ?, ?) AND lease_expires_at IS NOT NULL AND lease_expires_at < ?'
+            'SELECT id FROM jobs WHERE state IN (?, ?, ?) AND lease_expires_at IS NOT NULL AND lease_expires_at < ? ORDER BY lease_expires_at ASC LIMIT 100'
         );
         $stmt->execute([JOB_LEASED, JOB_RUNNING, JOB_CANCEL_REQUESTED, $now]);
         $ids = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $changed = 0;
         foreach ($ids as $id) {
-            $this->applyWorkerEvent(bin2hex(random_bytes(16)), (string)$id, JOB_EVENT_EXPIRE, '', $now);
+            try {
+                $this->applyWorkerEvent(bin2hex(random_bytes(16)), (string)$id, JOB_EVENT_EXPIRE, '', $now);
+                $changed++;
+            } catch (JobTransitionException $error) {
+                // A concurrent worker may already have completed or renewed it.
+                $current = $this->get((string)$id);
+                if ($current !== null && $current['lease_expires_at'] !== null && (int)$current['lease_expires_at'] < $now) throw $error;
+            }
         }
-        return count($ids);
+        return $changed;
     }
 }

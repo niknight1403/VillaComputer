@@ -79,6 +79,83 @@ async function verifyProjectReports(page) {
   page.off('request', track)
 }
 
+// HTTP contracts exercised in the browser with intercepted fixture responses.
+// This is not a deployed backend or live worker acceptance test.
+async function verifyInfinityControl(page) {
+  const panel = page.getByRole('region', {name:'Live Development Center'})
+  const token = 'a'.repeat(48), origin = 'https://vc-ui-fixture.invalid'
+  const calls = []
+  let paused = false, revision = 0, job = null
+  const handler = async route => {
+    const request = route.request(), path = new URL(request.url()).pathname
+    const headers = {'Access-Control-Allow-Origin': 'http://127.0.0.1:3000', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS'}
+    const reply = (json, status=200) => route.fulfill({status, headers, json})
+    if (request.method() === 'OPTIONS') return route.fulfill({status:204,headers})
+    const auth = await request.headerValue('authorization')
+    assert.equal(auth, `Bearer ${token}`)
+    calls.push([request.method(), path])
+    if (path === '/api/v1/jobs/infinity-policy') {
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON()
+        assert.equal(body.expected_revision, revision)
+        paused = body.paused; revision++
+      }
+      return reply({ok:true,policy:{scope:'infinity_new_job_intake',revision,paused,running_jobs_stopped:false}})
+    }
+    if (path === '/api/v1/jobs') {
+      if (request.method() === 'POST') {
+        const body = request.postDataJSON()
+        assert.deepEqual(body.payload, {project:'.'})
+        assert.equal(body.kind,'tool_forge_audit'); assert.equal(body.max_attempts,1)
+        job = {id:body.id, kind:body.kind,state:'QUEUED',attempts:0,max_attempts:1}
+        return reply({ok:true,job},201)
+      }
+      return reply({ok:true,jobs:job?[job]:[]})
+    }
+    if (job && path === `/api/v1/jobs/${job.id}`) {
+      job = {...job,state:'SUCCEEDED',attempts:1}
+      return reply({ok:true,job:{...job,result:{status:'OK',install_performed:false,scan_truncated:false,project_stacks:['python'],tools:[{
+        id:'python',required:true,status:'READY',version:'3.11.0',health_check:'VERSION_OK',install_status:'NOT_REQUIRED',capabilities:['python_runtime'],provenance_sha256:'b'.repeat(64),
+      }]}}})
+    }
+    return reply({ok:false},404)
+  }
+  await page.route(origin+'/**',handler)
+  await panel.getByText('Nicht verbunden. Keine automatischen Netzwerkanfragen.',{exact:true}).waitFor()
+  await panel.getByLabel('Autorisierter HTTPS-Backend-Ursprung').fill(origin+'/bad-path')
+  await panel.getByLabel('Admin-Sitzungstoken').fill(token)
+  assert.equal(await panel.getByRole('button',{name:'Verbinden und prüfen'}).isEnabled(),false)
+  await panel.getByRole('checkbox').check()
+  await panel.getByRole('button',{name:'Verbinden und prüfen'}).click()
+  await panel.getByRole('status').filter({hasText:'Nur eine HTTPS-Serveradresse'}).waitFor()
+  assert.equal(calls.length,0)
+  await panel.getByLabel('Autorisierter HTTPS-Backend-Ursprung').fill(origin)
+  await panel.getByRole('checkbox').check()
+  await panel.getByRole('button',{name:'Verbinden und prüfen'}).click()
+  await panel.getByText('Auftragsstatus vom Server bestätigt.',{exact:true}).waitFor()
+  assert.deepEqual(calls, [['GET','/api/v1/jobs/infinity-policy'],['GET','/api/v1/jobs']])
+  assert.equal(await panel.locator('input[type=password]').count(),0,'token input removed after connect')
+  assert.equal(await page.evaluate(token => JSON.stringify(localStorage).includes(token) || JSON.stringify(sessionStorage).includes(token),token),false)
+  await panel.getByRole('button',{name:'Auftragsannahme pausieren'}).click()
+  await panel.getByText('Pausiert · Revision 1',{exact:true}).waitFor()
+  assert.equal(await panel.getByRole('button',{name:'Tool Forge-Audit anfordern'}).isEnabled(),false)
+  await panel.getByRole('button',{name:'Auftragsannahme freigeben'}).click()
+  await panel.getByText('Freigegeben · Revision 2',{exact:true}).waitFor()
+  await panel.getByLabel('Relativer Projektpfad im autorisierten Worker-Verzeichnis').fill('../unsafe')
+  assert.equal(await panel.getByRole('button',{name:'Tool Forge-Audit anfordern'}).isEnabled(),false)
+  await panel.getByLabel('Relativer Projektpfad im autorisierten Worker-Verzeichnis').fill('.')
+  await panel.getByRole('button',{name:'Tool Forge-Audit anfordern'}).click()
+  await panel.getByRole('status').filter({hasText:'Ausführung durch einen verfügbaren Worker erforderlich'}).waitFor()
+  await panel.getByRole('button',{name:'Details laden'}).click()
+  await panel.getByText('READY · 3.11.0',{exact:true}).waitFor()
+  await panel.getByText('Installationen: keine. Fingerabdrücke sind lokale Prüfsummen, keine Hersteller-Signatur.',{exact:true}).waitFor()
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await panel.getByRole('button',{name:'Sitzung trennen'}).click()
+  await panel.getByText('Sitzung aus diesem Tab entfernt.',{exact:true}).waitFor()
+  assert.equal(await panel.getByLabel('Admin-Sitzungstoken').inputValue(),'')
+  await page.unroute(origin+'/**',handler)
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: true })
   try {
@@ -121,6 +198,7 @@ async function main() {
         assert.equal(await page.locator(hash).count(),1)
       }
       await verifyProjectReports(page)
+      await verifyInfinityControl(page)
       assert.equal(await page.locator('#release').getByText('Blockiert',{exact:true}).count(),1)
       const audit = require('../RELEASE_GATE.json')
       const pending = audit.gates.filter(check => check.status !== 'VERIFIED').length
