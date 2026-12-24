@@ -85,6 +85,7 @@ root = Path('/project')
 files = sorted((p for p in root.rglob('*') if p.is_file()),
                key=lambda p: os.fsencode(p.relative_to(root).as_posix()))
 syntax_files = 0
+syntax_failed = False
 source_bytes = 0
 digest = hashlib.sha256(b'VC_FILTERED_SNAPSHOT_v1\\0')
 for path in files:
@@ -97,11 +98,16 @@ for path in files:
     digest.update(hashlib.sha256(data).digest())
     source_bytes += len(data)
     if relative.endswith('.py'):
-        compile(data, str(path), 'exec')
+        try:
+            compile(data, str(path), 'exec')
+        except SyntaxError:
+            syntax_failed = True
         syntax_files += 1
 if not syntax_files:
     raise SystemExit(5)
-print('VC_SYNTAX_PROOF_v1', syntax_files, len(files), source_bytes, digest.hexdigest())
+print('VC_SYNTAX_FAILURE_v1' if syntax_failed else 'VC_SYNTAX_PROOF_v1',
+      syntax_files, len(files), source_bytes, digest.hexdigest())
+raise SystemExit(6 if syntax_failed else 0)
 ''',
 }
 
@@ -458,6 +464,11 @@ def run_profile(profile, project='.', base=None, *, expected_snapshot=None):
                         native_match = (status == 'OK' and actual['syntax_files'] > 0
                                         and result['output_bytes'] == len(receipt)
                                         and result['output_sha256'] == hashlib.sha256(receipt).hexdigest())
+                        failure_receipt = receipt.replace(b'VC_SYNTAX_PROOF_v1', b'VC_SYNTAX_FAILURE_v1', 1)
+                        binding['sandbox_syntax_failure_verified'] = (
+                            status == 'FAILED' and result['exit_code'] == 6 and actual['syntax_files'] > 0
+                            and result['output_bytes'] == len(failure_receipt)
+                            and result['output_sha256'] == hashlib.sha256(failure_receipt).hexdigest())
                         binding['sandbox_content_verified'] = native_match
                         if status == 'OK' and not native_match:
                             status = 'SOURCE_MISMATCH'

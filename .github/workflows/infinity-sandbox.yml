@@ -7,6 +7,8 @@ on:
       - 'worker/repository_checkout.py'
       - 'worker/repository_audit.py'
       - 'worker/test_repository_audit.py'
+      - 'worker/repository_patch.py'
+      - 'worker/test_repository_patch.py'
       - 'worker/public_repository_import.py'
       - 'worker/test_public_repository_import.py'
       - 'scripts/verify_infinity_sandbox.py'
@@ -21,6 +23,8 @@ on:
       - 'worker/repository_checkout.py'
       - 'worker/repository_audit.py'
       - 'worker/test_repository_audit.py'
+      - 'worker/repository_patch.py'
+      - 'worker/test_repository_patch.py'
       - 'worker/public_repository_import.py'
       - 'worker/test_public_repository_import.py'
       - 'scripts/verify_infinity_sandbox.py'
@@ -53,6 +57,10 @@ jobs:
         env:
           VC_TEST_PUBLIC_IMPORT: '1'
         run: python3 -B -m unittest worker.test_public_repository_import -v
+      - name: Real isolated pinned syntax defect repair and negative controls
+        env:
+          VC_TEST_NATIVE_SANDBOX: '1'
+        run: python3 -B -m unittest worker.test_repository_patch -v
       - name: End-to-end fixed local audit plan with actual PHP SQLite and isolated Python
         env:
           VC_TEST_NATIVE_SANDBOX: '1'

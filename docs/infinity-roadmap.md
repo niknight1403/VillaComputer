@@ -116,3 +116,15 @@ prove full history. Aggregate disk measurement is sampled, with per-file OS
 resource limits; actual native public import must be verified by the mandatory
 CI gate. This is not an editable workspace, a completed development cycle,
 a private repository import, permission to mutate a remote, or release approval.
+
+## Temporary hash-bound Python syntax repair (candidate)
+`worker/repository_patch.py` is an operator-only, opt-in proof for replacing one
+existing non-filtered Python file in a temporary pinned local mirror stage.
+A private JSON manifest binds repository, commit, relative path, original SHA-256
+and bounded replacement bytes. The fixed isolated syntax check must prove an
+actual syntax error in the original filtered source, then prove successful
+compilation of the changed filtered content. The stage is always removed or the
+result is blocked. No model generated the supplied bytes, no repository code
+executes, nothing is committed or persisted, and this is not a semantic unit-test
+or complete GitHub development cycle. Mandatory native CI exercises real pinned
+Git fixtures before/after, bad hash, invalid replacement and already-valid source.
