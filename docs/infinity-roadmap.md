@@ -48,3 +48,32 @@ enrolled worker, with dependency admission and revision-based pause. Native
 CI must test the actual API-to-worker-to-isolation sequence on this new commit.
 This is not a full software development E2E, arbitrary tool installer, remote
 code editing or release approval. See master-agent-infinity.md.
+
+## Pinned local repository staging (candidate)
+The next primitive is `worker/repository_checkout.py`, an explicitly authorized
+local-mirror source stage. It is not a GitHub sync, remote download, code edit,
+production job, or release approval. A private operator registry binds an exact
+case-sensitive GitHub-style repository identifier to a local bare mirror and
+immutable 40-character SHA-1 commit. The CLI rejects mutable refs, unauthorized
+repositories, symlinks, submodules, alternate object stores, unsafe paths and
+source-size limits. The commit, every traversed Git tree, and every copied blob
+are checked against their object hashes. Each successful stage gets a separate
+private non-executable workspace and inventory checksum; failure removes the
+new workspace. It does not execute source, fetch credentials or use a network.
+
+Example registry (operator-owned regular file mode 0600; both roots mode 0700):
+
+```json
+{"version":1,"repositories":{"owner/project":{"mirror":"project.git","commit":"0123456789abcdef0123456789abcdef01234567"}}}
+```
+
+```sh
+python3 -B -m worker.repository_checkout --registry /authorized/registry.json --mirror-root /authorized/mirrors --workspace-root /authorized/stages owner/project
+```
+
+The example SHA is illustrative, not a verified repository. Mirrors must
+already exist and be operator-owned; the registry should use a real verified
+pin. This source-mode tool is not exposed as a network or worker API. CI runs
+real disposable Git fixtures, exact pinned source despite newer HEAD, unsafe
+symlink, authorization and size-limit cases. A networked clone/PR workflow and
+write-capable sandbox remain separate, not accepted from these tests.
