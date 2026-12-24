@@ -99,3 +99,5 @@ Netz-/Datei-/Prozess-Isolation nachweisen. Bis dahin bleibt native Ausführung
 `BLOCKED`, nicht grün. Allgemeine Builds, PHP/Node/Rust/Go/Android-Profile,
 vertrauenswürdig gepinnte Dependency-Installation, schreibbare Projektkopien,
 Artefaktübernahme und Live-Build-Logs sind nicht Teil dieses Inkrements.
+
+The first dedicated native CI attempt on standard Ubuntu 24.04 (run 51477774542) returned SANDBOX_UNAVAILABLE after successful distribution-package installation. The cloud worker separately reported an isolation permission denial. The unchanged mandatory real test is also attempted on the currently supported standard Ubuntu 26.04 VM, which includes the restricted distribution Bubblewrap AppArmor profile. No security setting or namespace restriction is disabled. Preflight diagnostics now classify fixed operator probe failures into bounded reason codes rather than exposing raw output. Native acceptance must still actually pass.

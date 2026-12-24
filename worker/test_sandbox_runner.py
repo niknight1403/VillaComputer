@@ -121,6 +121,11 @@ class SandboxRunnerTest(unittest.TestCase):
         self.assertEqual(report['status'], 'TIMEOUT')
         self.assertNotEqual(report['exit_code'], 0)
 
+    def test_preflight_classification_omits_raw_text(self):
+        self.assertEqual(runner._preflight_reason({'status':'FAILED'},b'bwrap: operation not permitted'), 'ISOLATION_PERMISSION_DENIED')
+        self.assertEqual(runner._preflight_reason({'status':'FAILED'},b'bwrap: unknown option --example'), 'BWRAP_OPTION_UNSUPPORTED')
+        self.assertEqual(runner._preflight_reason({'status':'FAILED'},b'fixture private path'), 'ISOLATION_PREFLIGHT_FAILED')
+
     def test_native_sandbox_or_explicitly_unavailable(self):
         with patch.dict(os.environ, {'VC_SANDBOX_ENABLE': '1'}):
             result = runner.run_profile('python-unittest', 'repo', self.base)

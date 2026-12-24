@@ -306,6 +306,22 @@ def _collect(command, fd, timeout, *, preflight=False):
             'output_sha256': digest.hexdigest()}, probe
 
 
+def _preflight_reason(report, probe):
+    """Classify fixed preflight errors only; never return raw stdout/stderr."""
+    if report.get('status') in ('TIMEOUT', 'OUTPUT_LIMIT'):
+        return report['status']
+    text = probe.lower()
+    if b'unknown option' in text or b'unrecognized option' in text or b'invalid option' in text:
+        return 'BWRAP_OPTION_UNSUPPORTED'
+    if b'operation not permitted' in text or b'permission denied' in text:
+        return 'ISOLATION_PERMISSION_DENIED'
+    if b'no such file or directory' in text or b'cannot find' in text:
+        return 'RUNTIME_PATH_MISSING'
+    if b'assertionerror' in text or report.get('exit_code') in (90, 91, 92, 93):
+        return 'ISOLATION_INVARIANT_FAILED'
+    return 'ISOLATION_PREFLIGHT_FAILED'
+
+
 def run_profile(profile, project='.', base=None):
     """Execute a fixed profile only if explicit opt-in and preflight pass."""
     started = time.monotonic()
@@ -353,7 +369,8 @@ def run_profile(profile, project='.', base=None):
                     cmd = _command(snapshot, *binaries, seccomp.fileno(), PREFLIGHT)
                     check, probe = _collect(cmd, seccomp.fileno(), PREFLIGHT_SECONDS, preflight=True)
                     if check['status'] != 'OK' or probe != READY:
-                        return finish('SANDBOX_UNAVAILABLE', detail='Isolation preflight failed; no repository code executed')
+                        return finish('SANDBOX_UNAVAILABLE', reason=_preflight_reason(check, probe),
+                                      detail='Isolation preflight failed; no repository code executed')
                     seccomp.seek(0)
                     cmd = _command(snapshot, *binaries, seccomp.fileno(), PROFILES[profile])
                     result, _ = _collect(cmd, seccomp.fileno(), TIMEOUT_SECONDS)

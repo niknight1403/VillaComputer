@@ -18,7 +18,7 @@ permissions:
   contents: read
 jobs:
   native-sandbox:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04  # Standard supported VM; keep OS security defaults intact.
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
