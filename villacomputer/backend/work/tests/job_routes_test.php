@@ -130,6 +130,16 @@ check(($st['summary']['jobs_queued'] ?? -1) === 1, 'summary counts queued jobs (
 check(count($st['jobs'] ?? []) === 3, 'jobs list has all three jobs', $failures, $passes);
 check(!str_contains($b, 'worker-a') && !str_contains($b, 'lease_expires_at'), 'state output hides worker id and lease times', $failures, $passes);
 
+// --- fixed audit-plan routes are admin-only (including read) ----------------
+foreach ([
+    ['GET','/api/v1/jobs/infinity-plans',null],
+    ['POST','/api/v1/jobs/infinity-plans','{"id":"op-plan","project":".","target_worker":"worker-a"}'],
+    ['GET','/api/v1/jobs/infinity-plans/op-plan',null],
+    ['POST','/api/v1/jobs/infinity-plans/op-plan','{"paused":true,"expected_revision":0}']
+] as [$verb,$url,$body]) {
+    [$s,$b]=call_api($apiFile,$tmpDir,$verb,$url,$operatorToken,$body);
+    check($s===403, "operator plan route denied ($verb $url, got $s)",$failures,$passes);
+}
 // --- job creation (admin only) and ownership --------------------------------
 [$s, $b] = call_api($apiFile, $tmpDir, 'POST', '/api/v1/jobs', $operatorToken, '{"id":"job-op-try"}');
 check($s === 403, "operator cannot create a job -> 403 (got $s)", $failures, $passes);

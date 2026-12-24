@@ -135,15 +135,18 @@ def telemetry():
 
 # Kinds this worker can execute. Everything else is refused, never faked.
 SUPPORTED_KINDS = ("file_analysis", "llm_inference", "optimization_audit",
-                   "free_route_audit", "tool_run")
+                   "free_route_audit", "tool_run", "tool_forge_audit", "mesh_inference", "sandbox_run")
 
 if __package__:
-    from . import free_routes, tool_runtime
+    from . import free_routes, tool_runtime, tool_forge, mesh_router, sandbox_runner
     from .experiential import ExperientialGateway, GatewayError
     from .optimization import audit_resources
 else:
     import free_routes
     import tool_runtime
+    import tool_forge
+    import mesh_router
+    import sandbox_runner
     from experiential import ExperientialGateway, GatewayError
     from optimization import audit_resources
 
@@ -315,6 +318,7 @@ class Worker:
         self.worker = worker
         self.key = key
         self.llm = None
+        self.mesh = mesh_router.MeshRouter.from_env() if os.environ.get("VC_MESH_ALLOW_JOB_DATA") == "1" else None
         if os.environ.get("VC_EXPLABS_ALLOW_DATA") == "1":
             self.llm = ExperientialGateway()
 
@@ -412,7 +416,10 @@ class Worker:
     def claim(self, kinds, lease_seconds=60):
         """Take the oldest queued job of a kind this worker actually supports."""
         wanted = [kind for kind in kinds if kind in SUPPORTED_KINDS
-                  and (kind != "llm_inference" or self.llm is not None)]
+                  and (kind != "llm_inference" or self.llm is not None)
+                  and (kind != "mesh_inference" or self.mesh is not None)
+                  and (kind != "sandbox_run" or os.environ.get("VC_SANDBOX_ENABLE") == "1")
+                  and (kind not in {"tool_forge_audit", "sandbox_run"} or bool(os.environ.get("VC_WORKSPACE")))]
         if not wanted:
             return None
         reply = self._post("/api/v1/worker/claim",
@@ -475,6 +482,33 @@ class Worker:
                 raise ValueError("free_route_audit takes no payload")
             return free_routes.audit(os.environ.get("FREE_ROUTE_HUNTER_BASE_URL", ""),
                                      os.environ.get("FREE_ROUTE_HUNTER_API_KEY", ""))
+        if kind in {"tool_forge_audit", "sandbox_run", "mesh_inference"}:
+            if kind in {"tool_forge_audit", "sandbox_run"} and not os.environ.get("VC_WORKSPACE"):
+                raise ValueError("INFINITY_WORKSPACE_NOT_CONFIGURED")
+            if job.get("max_attempts") != 1 or job.get("attempts") != 1:
+                raise ValueError("INFINITY_SINGLE_ATTEMPT_REQUIRED")
+            payload = job.get("payload")
+            if payload in (None, []):
+                payload = {}
+            if not isinstance(payload, dict):
+                raise ValueError("INVALID_INFINITY_PAYLOAD")
+            if kind == "tool_forge_audit":
+                if set(payload) - {"project"}:
+                    raise ValueError("INVALID_TOOL_FORGE_PAYLOAD")
+                report = tool_forge.audit_toolchain(payload.get("project", "."), authorized_root())
+                if report.get("status") != "OK":
+                    raise ValueError("TOOL_FORGE_" + str(report.get("status", "FAILED")))
+                return report
+            if kind == "sandbox_run":
+                if set(payload) - {"profile", "project"}:
+                    raise ValueError("INVALID_SANDBOX_PAYLOAD")
+                report = sandbox_runner.run_profile(payload.get("profile"), payload.get("project", "."), authorized_root())
+                if report.get("status") != "OK":
+                    raise ValueError("SANDBOX_" + str(report.get("status", "FAILED")))
+                return report
+            if self.mesh is None:
+                raise ValueError("MESH_NOT_CONFIGURED")
+            return self.mesh.run(payload)
         if kind == "tool_run":
             payload = job.get("payload")
             if payload is None or payload == []:
@@ -502,16 +536,19 @@ class Worker:
 
     def work_once(self, kinds=SUPPORTED_KINDS):
         """Claim, run and report exactly one generic job. Returns a status word."""
-        job = self.claim(kinds, lease_seconds=180 if "llm_inference" in kinds else 60)
+        job = self.claim(kinds, lease_seconds=180 if set(kinds) & {"llm_inference", "tool_forge_audit", "sandbox_run", "mesh_inference"} else 60)
         if job is None:
             return "idle"
         job_id = job["id"]
-        self.event(job_id, "start-" + secrets.token_hex(8), "started")
+        started = self.event(job_id, "start-" + secrets.token_hex(8), "started")
+        if isinstance(started, dict) and isinstance(started.get("job"), dict) and started["job"].get("state") == "CANCEL_REQUESTED":
+            self.event(job_id, "cancel-" + secrets.token_hex(8), "cancel_ack")
+            return f"cancelled {job_id}"
         try:
             result = self.run(job)
         except Exception as error:  # noqa: BLE001 - classified, never hidden
             transient = isinstance(error, OSError) and error.errno in TRANSIENT_ERRNOS
-            if job["kind"] in {"file_analysis", "optimization_audit"} and isinstance(error, OSError):
+            if job["kind"] in {"file_analysis", "optimization_audit", "tool_forge_audit", "sandbox_run", "mesh_inference"} and isinstance(error, OSError):
                 # OS exceptions may include private absolute paths or device names.
                 # Preserve retry classification and a useful code without publishing raw text.
                 code = errno.errorcode.get(error.errno, "WORKSPACE_IO_ERROR")
@@ -548,12 +585,15 @@ def main():
         worker = Worker(origin, name, key)
         kinds = [kind.strip() for kind in args.kinds.split(",") if kind.strip()]
         unknown = [kind for kind in kinds if kind not in SUPPORTED_KINDS
-                   or (kind == "llm_inference" and worker.llm is None)]
+                   or (kind == "llm_inference" and worker.llm is None)
+                   or (kind == "mesh_inference" and worker.mesh is None)
+                   or (kind == "sandbox_run" and os.environ.get("VC_SANDBOX_ENABLE") != "1")
+                   or (kind in {"tool_forge_audit", "sandbox_run"} and not os.environ.get("VC_WORKSPACE"))]
         if unknown:
             parser.error("This worker cannot execute: " + ", ".join(unknown))
-    except (GatewayError, ProtocolError, OSError, http.client.HTTPException, EOFError,
+    except (GatewayError, mesh_router.MeshError, ProtocolError, OSError, http.client.HTTPException, EOFError,
             RecursionError, getpass.GetPassWarning) as error:
-        message = str(error) if isinstance(error, (ProtocolError, GatewayError)) else type(error).__name__
+        message = str(error) if isinstance(error, (ProtocolError, GatewayError, mesh_router.MeshError)) else type(error).__name__
         print(f"Worker setup failed: {message}", file=sys.stderr)
         return 1
     except (ValueError, KeyError):

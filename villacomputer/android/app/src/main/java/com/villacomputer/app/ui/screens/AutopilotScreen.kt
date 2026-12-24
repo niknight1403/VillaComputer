@@ -20,7 +20,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AutopilotScreen(vm: VillaViewModel, ui: VillaUiState) {
-    if (!ui.isOnline || ui.user?.role != "admin") {
+    if (!ui.isOnline || ui.isSigningOut || ui.user?.role != "admin") {
         Column(Modifier.fillMaxSize().padding(16.dp)) {
             Text("Autopilot Control Center", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
@@ -28,7 +28,7 @@ fun AutopilotScreen(vm: VillaViewModel, ui: VillaUiState) {
         }
         return
     }
-    key(ui.settings.baseUrl, ui.user.id) {
+    key(ui.settings.baseUrl, ui.user.id, ui.adminSessionRevision) {
         AutopilotLive(vm)
     }
 }
@@ -109,6 +109,8 @@ private fun AutopilotLive(vm: VillaViewModel) {
                 }, enabled = !busy && jobs != null, modifier = Modifier.fillMaxWidth()) { Text("Neuen Ressourcen-Audit anfordern") }
             }
         }
+        item(key = "infinity-plan") { InfinityPlanPanel(vm) }
+        item(key = "tool-forge") { ToolForgePanel(vm) }
         item {
             CompactCard {
                 Text("Auftragssteuerung", fontWeight = FontWeight.Bold)

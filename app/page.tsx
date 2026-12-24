@@ -1,6 +1,7 @@
 import styles from './dashboard.module.css'
 import { InstallApp } from '@/components/install-app'
 import { ProjectInventory } from '@/components/project-inventory'
+import { InfinityControl } from '@/components/infinity-control'
 
 import audit from '@/RELEASE_GATE.json'
 
@@ -58,8 +59,9 @@ export default function Page() {
           <div className={styles.heroCopy}>
             <div className={styles.eyebrow}>Android · Beta</div>
             <h1 id="dashboard-title">Dein Compute Control Center</h1>
-            <p>Prüfstand vom <time dateTime={audit.auditedAt}>{audit.auditedAt.split('-').reverse().join('.')}</time> · Keine Live-Daten</p>
+            <p>Prüfstand vom <time dateTime={audit.auditedAt}>{audit.auditedAt.split('-').reverse().join('.')}</time> · Statischer Bericht, Live-Zugriff separat</p>
             <a className={styles.jump} href="#audit">{pending.length} offene Prüfungen ansehen ↓</a>
+            <a className={styles.jump} href="#development">Live Development Center öffnen ↓</a>
           </div>
           <div className={styles.orbit} aria-hidden="true">
             <div className={styles.ring} /><div className={styles.ring} /><div className={styles.ring} />
@@ -81,6 +83,7 @@ export default function Page() {
           </div>
         </section>
         <ProjectInventory />
+        <InfinityControl />
         <section className={styles.section} id="release" aria-labelledby="release-title">
           <div className={styles.gate}>
             <div className={styles.gateTop}><h2 id="release-title">Produktionsfreigabe</h2><span className={styles.badge} data-status={released ? 'VERIFIED' : 'BLOCKED'}>{released ? 'Freigegeben' : 'Blockiert'}</span></div>

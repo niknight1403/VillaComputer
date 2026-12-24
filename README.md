@@ -1,5 +1,9 @@
 # VillaComputer
 
+## Infinity development candidate
+
+The staged [Infinity roadmap and production gates](docs/infinity-roadmap.md) describe the incremental local MasterAgent, Tool Forge, local-only mesh and sandbox. The new authenticated tool-audit path is opt-in (`VC_KINDS=tool_forge_audit` on an enrolled worker with an explicitly configured `VC_WORKSPACE`); it reports detected tooling, not installation or successful builds. The [local MasterAgent CLI](docs/master-agent-infinity.md) uses persistent bounded read-only tasks. The separate [local mesh](docs/mesh-infinity.md) and [sandbox](docs/sandbox-infinity.md) remain unavailable until their runtime prerequisites pass. The Web control uses an explicitly entered administrator session token in memory and needs server `VC_CORS_ORIGIN` set to the exact authorized Web origin. The Infinity intake switch pauses new jobs; already running processes are not terminated by it. No production release or live-agent acceptance is implied.
+
 Entwicklungsablauf, automatisierte Prüfungen und Grenzen der CI: [Automatisierte Entwicklungsprozesse](docs/autonomous-development.md).
 
 ## Diagnose eines verbundenen Rechners

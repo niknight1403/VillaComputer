@@ -26,8 +26,7 @@ const VC_JOB_ID_PATTERN = '/^[A-Za-z0-9_-]{1,64}$/D';
 
 /** What a worker needs to execute a job: payload plus the last checkpoint. */
 function vc_job_worker_view(JobStore $store, array $job): array {
-    $checkpoints = $store->checkpoints((string)$job['id'], 1);
-    $latest = $checkpoints === [] ? null : end($checkpoints);
+    $latest = $store->latestCheckpoint((string)$job['id']);
     return [
         'id' => (string)$job['id'],
         'kind' => (string)$job['kind'],
@@ -193,6 +192,58 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
     // ---- user surface ----------------------------------------------------
     $user = auth_require_user();
 
+    if ($path === '/api/v1/jobs/infinity-plans') {
+        vc_require_admin($user);
+        if ($method==='GET') json_out(['ok'=>true,'plans'=>$store->infinityPlans()]);
+        if ($method!=='POST') json_out(['ok'=>false,'error'=>'Methode nicht erlaubt.'],405);
+        $input=json_in();
+        if (array_diff(array_keys($input),['id','project','target_worker'])!==[]
+            || !is_string($input['id'] ?? null) || !preg_match(VC_JOB_ID_PATTERN,$input['id'])
+            || !vc_infinity_project($input['project'] ?? null) || !is_string($input['target_worker'] ?? null)
+            || !preg_match(VC_WORKER_ID_PATTERN,$input['target_worker'])) {
+            json_out(['ok'=>false,'error'=>'Plan-ID, lokales Projekt und einzeln registrierter Worker erforderlich.'],422);
+        }
+        try {
+            $plan=$store->createInfinityPlan($input['id'],$input['project'],$input['target_worker'],(int)$user['id'],time());
+            json_out(['ok'=>true,'plan'=>$plan],201);
+        } catch (JobTransitionException $error) {
+            json_out(['ok'=>false,'error'=>$error->getMessage()],409);
+        }
+    }
+    if (preg_match('#^/api/v1/jobs/infinity-plans/([A-Za-z0-9_-]{1,64})$#',$path,$m)) {
+        vc_require_admin($user);
+        $plan=$store->infinityPlan($m[1]);
+        if ($plan===null) json_out(['ok'=>false,'error'=>'Plan nicht gefunden.'],404);
+        if ($method==='GET') json_out(['ok'=>true,'plan'=>$plan]);
+        if ($method!=='POST') json_out(['ok'=>false,'error'=>'Methode nicht erlaubt.'],405);
+        $input=json_in();
+        if (array_diff(array_keys($input),['paused','expected_revision'])!==[] || !is_bool($input['paused'] ?? null)
+            || !is_int($input['expected_revision'] ?? null) || $input['expected_revision']<0) {
+            json_out(['ok'=>false,'error'=>'paused und expected_revision erforderlich.'],422);
+        }
+        try {
+            json_out(['ok'=>true,'plan'=>$store->setInfinityPlanPaused($m[1],$input['paused'],$input['expected_revision'])]);
+        } catch (JobTransitionException $error) {
+            json_out(['ok'=>false,'error'=>$error->getMessage()],409);
+        }
+    }
+
+    if ($path === '/api/v1/jobs/infinity-policy') {
+        vc_require_admin($user);
+        if ($method === 'GET') json_out(['ok'=>true,'policy'=>vc_infinity_policy($pdo)]);
+        if ($method !== 'POST') json_out(['ok'=>false,'error'=>'Methode nicht erlaubt.'],405);
+        $input = json_in();
+        if (array_diff(array_keys($input), ['paused','expected_revision']) !== [] || !is_bool($input['paused'] ?? null)
+            || !is_int($input['expected_revision'] ?? null) || $input['expected_revision'] < 0) {
+            json_out(['ok'=>false,'error'=>'paused und expected_revision erforderlich.'],422);
+        }
+        try {
+            json_out(['ok'=>true,'policy'=>vc_infinity_set_policy($pdo,$input['paused'],$input['expected_revision'],(int)$user['id'],time())]);
+        } catch (JobTransitionException $error) {
+            json_out(['ok'=>false,'error'=>$error->getMessage()],409);
+        }
+    }
+
     if ($path === '/api/v1/jobs/worker-performance') {
         vc_require_admin($user);
         if ($method !== 'GET') json_out(['ok' => false, 'error' => 'Methode nicht erlaubt.'], 405);
@@ -307,8 +358,11 @@ function vc_jobs_api(PDO $pdo, string $path, string $method): void {
         if ($kind === 'llm_inference' && ($payload['model'] ?? null) === 'gpt-6.3-astra' && $maxAttempts !== 1) {
             json_out(['ok' => false, 'error' => 'Astra-Guthabenaufträge benötigen max_attempts=1.'], 422);
         }
+        if (!vc_infinity_payload_valid($kind,$payload,$maxAttempts)) json_out(['ok'=>false,'error'=>'Ungültiger Infinity-Auftrag oder Versuchslimit.'],422);
         try {
             $store->create($jobId, $maxAttempts, time(), (int)$user['id'], $kind, $payload);
+        } catch (JobTransitionException $error) {
+            json_out(['ok' => false, 'error' => $error->getMessage()], 409);
         } catch (PDOException $error) {
             json_out(['ok' => false, 'error' => 'Ein Job mit dieser ID existiert bereits.'], 409);
         }

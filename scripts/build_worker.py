@@ -8,7 +8,7 @@ import tempfile
 from zipfile import ZipFile, ZipInfo
 
 SOURCE = Path(__file__).resolve().parents[1] / 'worker'
-MODULES = ('worker', 'experiential', 'optimization', 'route_metrics', 'free_routes', 'tool_runtime')
+MODULES = ('worker', 'experiential', 'optimization', 'route_metrics', 'free_routes', 'tool_runtime', 'tool_forge', 'mesh_router', 'sandbox_runner')
 
 
 def committed_sources(repo, revision):

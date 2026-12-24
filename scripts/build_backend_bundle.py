@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SITE = 'villacomputer/backend/site/'
 FILES = (
     'api.php', 'index.php', 'lib/auth.php', 'lib/compute.php', 'lib/db.php',
-    'lib/enrollment.php', 'lib/job_state.php', 'lib/jobs_api.php',
+    'lib/enrollment.php', 'lib/infinity_policy.php', 'lib/job_state.php', 'lib/jobs_api.php',
     'lib/optimization_dispatch.php', 'lib/optimization_reviews.php',
     'lib/projects_api.php',
     'lib/router.php', 'lib/schema.php', 'lib/worker_performance.php',

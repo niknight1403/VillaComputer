@@ -59,6 +59,8 @@ jobs:
           test -s villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.RunnerPrivacyTest.xml
           test -s villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.SelectedJobContentTest.xml
           test -s villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.LogTailFollowTest.xml
+          test -s villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.InfinityPlanProtocolTest.xml
+          test -s villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.InfinityPlanLayoutTest.xml
       - name: Save backend connection and layout test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -73,6 +75,8 @@ jobs:
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.RunnerPrivacyTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.SelectedJobContentTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.LogTailFollowTest.xml
+            villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.InfinityPlanProtocolTest.xml
+            villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.InfinityPlanLayoutTest.xml
             villacomputer/android/app/build/test-results/testDebugUnitTest/TEST-com.villacomputer.app.VillaComputerTest.xml
           if-no-files-found: error
           retention-days: 7
