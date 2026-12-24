@@ -88,3 +88,16 @@ The web UI supports a backend without the new endpoint; old Tool Forge controls
 remain independent. This is a local audit only, not a development or release
 workflow. Browser fixture and Android protocol/layout checks complement, rather
 than substitute for, the earlier native PHP-to-worker audit integration.
+
+## Pinned repository syntax proof (candidate)
+The next source-mode workflow combines an operator-authorized bare Git mirror
+and immutable commit pin with the existing isolated Python syntax profile. It
+compares the expected filtered Git blob content to the copied sandbox bytes and
+checks the fixed receipt produced by the isolated compiler. The Git tree hash,
+inventory hash, filtered content hash, excluded-file count and isolation proof
+are distinct evidence. Hidden, secret-shaped and build-cache files remain
+excluded; this does not prove a full repository build or validate excluded files.
+The stage is ephemeral. No remote Git fetch, arbitrary command, dependency
+installation, code edit, repository-code execution or release is enabled by
+this workflow. Requires an individually provisioned non-root Linux operator
+runtime, trusted system binaries and explicit `VC_SANDBOX_ENABLE=1`.

@@ -4,6 +4,9 @@ on:
     paths:
       - 'worker/sandbox_runner.py'
       - 'worker/test_sandbox_runner.py'
+      - 'worker/repository_checkout.py'
+      - 'worker/repository_audit.py'
+      - 'worker/test_repository_audit.py'
       - 'scripts/verify_infinity_sandbox.py'
       - 'villacomputer/backend/**'
       - 'tests/compute.py'
@@ -13,6 +16,9 @@ on:
     paths:
       - 'worker/sandbox_runner.py'
       - 'worker/test_sandbox_runner.py'
+      - 'worker/repository_checkout.py'
+      - 'worker/repository_audit.py'
+      - 'worker/test_repository_audit.py'
       - 'scripts/verify_infinity_sandbox.py'
       - 'villacomputer/backend/**'
       - 'tests/compute.py'
@@ -35,6 +41,10 @@ jobs:
           /usr/bin/bwrap --version
       - name: Real isolated positive and negative controls (no network or host fallback)
         run: python3 -B -m scripts.verify_infinity_sandbox
+      - name: Real pinned Git filtered snapshot and native syntax positive/negative controls
+        env:
+          VC_TEST_NATIVE_SANDBOX: '1'
+        run: python3 -B -m unittest worker.test_repository_audit -v
       - name: End-to-end fixed local audit plan with actual PHP SQLite and isolated Python
         env:
           VC_TEST_NATIVE_SANDBOX: '1'

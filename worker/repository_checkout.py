@@ -142,7 +142,7 @@ def _git(mirror, args, limit, deadline, *, git=None):
             raise CheckoutError("GIT_OBJECT_READ_FAILED") from exc
 
 
-def snapshot(registry, mirror_root, workspace_root, repository):
+def snapshot(registry, mirror_root, workspace_root, repository, *, _include_manifest=False):
     """Return a measured, isolated source directory and exact Git object evidence.
 
     Registry/mirror roots are operator-controlled and must not be concurrently
@@ -244,6 +244,7 @@ def snapshot(registry, mirror_root, workspace_root, repository):
     destination = Path(tempfile.mkdtemp(prefix="villa-source-",dir=work))
     total = 0
     digest = hashlib.sha256()
+    manifest = {} if _include_manifest else None
     try:
         for path, mode, oid in parsed:
             size_raw = read(["cat-file","-s",oid],32).strip()
@@ -263,10 +264,18 @@ def snapshot(registry, mirror_root, workspace_root, repository):
             # in measured inventory, never auto-execute checkout content.
             target.chmod(0o600)
             digest.update((path+"\0"+mode+"\0"+oid+"\n").encode("ascii"))
+            if manifest is not None:
+                # Bind only bytes already verified against the pinned Git object.
+                manifest[path] = (size, hashlib.sha256(data).hexdigest())
             total += size
-        return {"status":"OK", "repository":repository, "commit":commit, "workspace":str(destination),
-                "files":len(parsed), "bytes":total, "inventory_sha256":digest.hexdigest(),
-                "network_fetch_performed":False, "source_executed":False, "release_ready":False}
+        result = {"status":"OK", "repository":repository, "commit":commit, "tree":first_line[5:], "workspace":str(destination),
+                  "files":len(parsed), "bytes":total, "inventory_sha256":digest.hexdigest(),
+                  "network_fetch_performed":False, "source_executed":False, "release_ready":False}
+        # Internal operator audit pipeline only. CLI and reports never expose paths
+        # and per-file hashes from the manifest.
+        if manifest is not None:
+            result["_manifest"] = manifest
+        return result
     except BaseException:
         shutil.rmtree(destination)
         raise

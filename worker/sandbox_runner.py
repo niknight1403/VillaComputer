@@ -79,13 +79,29 @@ if suite.countTestCases() < 1:
 result = unittest.TextTestRunner(verbosity=1).run(suite)
 raise SystemExit(0 if result.testsRun > 0 and result.wasSuccessful() else 1)
 ''',
-    'python-syntax': '''from pathlib import Path
-files = list(Path('/project').rglob('*.py'))
-if not files:
-    raise SystemExit(5)
+    'python-syntax': '''import hashlib, os, struct
+from pathlib import Path
+root = Path('/project')
+files = sorted((p for p in root.rglob('*') if p.is_file()),
+               key=lambda p: os.fsencode(p.relative_to(root).as_posix()))
+syntax_files = 0
+source_bytes = 0
+digest = hashlib.sha256(b'VC_FILTERED_SNAPSHOT_v1\\0')
 for path in files:
-    compile(path.read_bytes(), str(path), 'exec')
-print('Python source files checked:', len(files))
+    relative = path.relative_to(root).as_posix()
+    name = os.fsencode(relative)
+    data = path.read_bytes()
+    digest.update(struct.pack('>I', len(name)))
+    digest.update(name)
+    digest.update(struct.pack('>Q', len(data)))
+    digest.update(hashlib.sha256(data).digest())
+    source_bytes += len(data)
+    if relative.endswith('.py'):
+        compile(data, str(path), 'exec')
+        syntax_files += 1
+if not syntax_files:
+    raise SystemExit(5)
+print('VC_SYNTAX_PROOF_v1', syntax_files, len(files), source_bytes, digest.hexdigest())
 ''',
 }
 
@@ -133,7 +149,42 @@ def _skip(name):
             or name.lower() in {'credentials.json', 'secrets.json'})
 
 
-def _snapshot(fd, destination, budget, depth=0):
+def _manifest_evidence(manifest):
+    """Deterministic content digest for exactly the regular files copied.
+
+    Frame path lengths and byte counts to avoid ambiguous separators. This is
+    not a Git tree hash (original modes and intentionally excluded files differ).
+    """
+    digest = hashlib.sha256(b'VC_FILTERED_SNAPSHOT_v1\0')
+    source_bytes = 0
+    python_files = 0
+    for path in sorted(manifest, key=os.fsencode):
+        path_bytes = os.fsencode(path)
+        size, content_sha256 = manifest[path]
+        digest.update(struct.pack('>I', len(path_bytes)))
+        digest.update(path_bytes)
+        digest.update(struct.pack('>Q', size))
+        digest.update(bytes.fromhex(content_sha256))
+        source_bytes += size
+        python_files += int(path.endswith('.py'))
+    return {'source_files':len(manifest), 'source_bytes':source_bytes,
+            'source_sha256':digest.hexdigest(), 'syntax_files':python_files}
+
+
+def expected_git_snapshot(manifest):
+    """Derive expected filtered bytes from a verified Git object manifest."""
+    if not isinstance(manifest, dict):
+        raise InvalidProject()
+    selected = {}
+    for path, evidence in manifest.items():
+        parts = _project_parts(path)
+        if not parts or any(_skip(part) for part in parts):
+            continue
+        selected[path] = evidence
+    return _manifest_evidence(selected)
+
+
+def _snapshot(fd, destination, budget, depth=0, prefix=''):
     if depth > MAX_DEPTH:
         raise InputLimit()
     with os.scandir(fd) as entries:
@@ -142,6 +193,7 @@ def _snapshot(fd, destination, budget, depth=0):
             if budget['entries'] > MAX_ENTRIES:
                 raise InputLimit()
             name = entry.name
+            relative = prefix + name
             if _skip(name):
                 continue
             info = entry.stat(follow_symlinks=False)
@@ -151,7 +203,7 @@ def _snapshot(fd, destination, budget, depth=0):
                                 dir_fd=fd)
                 try:
                     os.mkdir(output, 0o700)
-                    _snapshot(child, output, budget, depth + 1)
+                    _snapshot(child, output, budget, depth + 1, relative + '/')
                 finally:
                     os.close(child)
             elif stat.S_ISREG(info.st_mode):
@@ -176,6 +228,8 @@ def _snapshot(fd, destination, budget, depth=0):
                     copy.write(data)
                 budget['files'] += 1
                 budget['bytes'] += len(data)
+                if 'manifest' in budget:
+                    budget['manifest'][relative] = (len(data), hashlib.sha256(data).hexdigest())
             # Symlinks and special files are intentionally never copied.
 
 
@@ -331,13 +385,15 @@ def _preflight_reason(report, probe):
     return 'ISOLATION_PREFLIGHT_FAILED'
 
 
-def run_profile(profile, project='.', base=None):
+def run_profile(profile, project='.', base=None, *, expected_snapshot=None):
     """Execute a fixed profile only if explicit opt-in and preflight pass."""
     started = time.monotonic()
     def finish(status, **extra):
         return {'status': status, 'profile': profile if isinstance(profile, str) and profile in PROFILES else None,
                 'duration_ms': round((time.monotonic() - started) * 1000), **extra}
     if not isinstance(profile, str) or profile not in PROFILES:
+        return finish('INVALID_PROFILE')
+    if expected_snapshot is not None and profile != 'python-syntax':
         return finish('INVALID_PROFILE')
     if os.environ.get('VC_SANDBOX_ENABLE') != '1':
         return finish('BLOCKED_OPT_IN')
@@ -362,6 +418,8 @@ def run_profile(profile, project='.', base=None):
     except (OSError, InvalidProject):
         return finish('NOT_A_DIRECTORY')
     budget = {'files': 0, 'entries': 0, 'bytes': 0}
+    if expected_snapshot is not None:
+        budget['manifest'] = {}
     try:
         with tempfile.TemporaryDirectory(prefix='vc-sandbox-', dir='/tmp') as snapshot:
             try:
@@ -370,6 +428,12 @@ def run_profile(profile, project='.', base=None):
                 return finish('INPUT_LIMIT')
             except (InvalidProject, OSError):
                 return finish('FAILED', detail='Cannot safely snapshot project')
+            binding = {}
+            if expected_snapshot is not None:
+                actual = _manifest_evidence(budget['manifest'])
+                if actual != expected_snapshot:
+                    return finish('SOURCE_MISMATCH', source_binding_verified=False)
+                binding = {**actual, 'source_binding_verified':True}
             try:
                 with tempfile.TemporaryFile(dir='/tmp') as seccomp:
                     seccomp.write(filters)
@@ -384,8 +448,21 @@ def run_profile(profile, project='.', base=None):
                     cmd = _command(snapshot, *binaries, seccomp.fileno(), PROFILES[profile])
                     result, _ = _collect(cmd, seccomp.fileno(), TIMEOUT_SECONDS)
                     status = result.pop('status')
+                    if expected_snapshot is not None:
+                        # The isolated fixed syntax command hashes the exact bytes
+                        # it compiled from the read-only mount and emits a single
+                        # fixed-format receipt. Compare the bounded stream hash
+                        # rather than returning raw output from the sandbox.
+                        receipt = ('VC_SYNTAX_PROOF_v1 {syntax_files} {source_files} '
+                                   '{source_bytes} {source_sha256}\n').format(**actual).encode('ascii')
+                        native_match = (status == 'OK' and actual['syntax_files'] > 0
+                                        and result['output_bytes'] == len(receipt)
+                                        and result['output_sha256'] == hashlib.sha256(receipt).hexdigest())
+                        binding['sandbox_content_verified'] = native_match
+                        if status == 'OK' and not native_match:
+                            status = 'SOURCE_MISMATCH'
                     return finish(status, sandbox='bubblewrap', isolation_preflight='PASS',
-                                  source_files=budget['files'], source_bytes=budget['bytes'], **result)
+                                  **{'source_files':budget['files'], 'source_bytes':budget['bytes'], **binding}, **result)
             except (OSError, subprocess.SubprocessError):
                 return finish('SANDBOX_UNAVAILABLE', detail='Isolated process could not be completed')
     except OSError:
