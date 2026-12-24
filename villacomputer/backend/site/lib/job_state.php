@@ -503,7 +503,10 @@ final class JobStore {
                 'attempts_left' => $credit ? 0 : (int)$job['max_attempts'] - (int)$job['attempts'],
             ]);
 
-            $leaseUntil = null;
+            // Started/progress events preserve the original lease. Otherwise a
+            // normal start erases the expiry and neither completion nor recovery
+            // can distinguish a live worker from an abandoned job.
+            $leaseUntil = $job['lease_expires_at'];
             $workerOut = $job['worker_id'];
             $attempts = (int)$job['attempts'];
             $progress = (float)$job['progress'];

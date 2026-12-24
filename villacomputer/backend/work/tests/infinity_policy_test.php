@@ -22,6 +22,9 @@ must(refused(fn()=> $store->applyWorkerEvent('direct','forge',JOB_EVENT_LEASE,'w
 must($store->claimNext('worker',[$kind],101) === null, 'paused ordinary claim');
 must($store->claimNext('worker',[$kind,'file_analysis'],101)['id'] === 'legacy', 'legacy queue unaffected');
 $store->applyWorkerEvent('legacy-start','legacy',JOB_EVENT_STARTED,'worker',102);
+must((int)$store->get('legacy')['lease_expires_at'] === 161, 'start preserves lease');
+$store->applyWorkerEvent('legacy-progress','legacy',JOB_EVENT_PROGRESS,'worker',102,['progress'=>0.25]);
+must((int)$store->get('legacy')['lease_expires_at'] === 161, 'progress preserves lease');
 $store->saveCheckpoint('legacy','worker',1,['next'=>1],103);
 $store->saveCheckpoint('legacy','worker',2,['next'=>2],104);
 must((int)$store->latestCheckpoint('legacy')['seq'] === 2, 'resume latest');

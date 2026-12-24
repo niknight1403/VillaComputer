@@ -16,8 +16,12 @@ done < <(find . -name '*.php' -print0)
 for t in tests/*_test.php; do
     echo "== $t"
     out=$(php "$t" 2>&1); rc=$?
-    echo "$out" | tail -n 1
-    [ $rc -eq 0 ] || { echo "FAIL $t"; status=1; }
+    if [ "$rc" -eq 0 ]; then
+        echo "$out" | tail -n 1
+    else
+        echo "$out" | tail -n 40
+        echo "FAIL $t"; status=1
+    fi
 done
 
 echo
