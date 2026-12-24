@@ -1,0 +1,33 @@
+name: Infinity native sandbox acceptance
+on:
+  pull_request:
+    paths:
+      - 'worker/sandbox_runner.py'
+      - 'worker/test_sandbox_runner.py'
+      - 'scripts/verify_infinity_sandbox.py'
+      - '.github/workflows/infinity-sandbox.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'worker/sandbox_runner.py'
+      - 'worker/test_sandbox_runner.py'
+      - 'scripts/verify_infinity_sandbox.py'
+      - '.github/workflows/infinity-sandbox.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install distribution sandbox package
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          /usr/bin/bwrap --version
+      - name: Real isolated positive and negative controls (no network or host fallback)
+        run: python3 -B -m scripts.verify_infinity_sandbox
