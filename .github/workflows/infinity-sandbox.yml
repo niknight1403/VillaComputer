@@ -7,6 +7,8 @@ on:
       - 'worker/repository_checkout.py'
       - 'worker/repository_audit.py'
       - 'worker/test_repository_audit.py'
+      - 'worker/public_repository_import.py'
+      - 'worker/test_public_repository_import.py'
       - 'scripts/verify_infinity_sandbox.py'
       - 'villacomputer/backend/**'
       - 'tests/compute.py'
@@ -19,6 +21,8 @@ on:
       - 'worker/repository_checkout.py'
       - 'worker/repository_audit.py'
       - 'worker/test_repository_audit.py'
+      - 'worker/public_repository_import.py'
+      - 'worker/test_public_repository_import.py'
       - 'scripts/verify_infinity_sandbox.py'
       - 'villacomputer/backend/**'
       - 'tests/compute.py'
@@ -45,6 +49,10 @@ jobs:
         env:
           VC_TEST_NATIVE_SANDBOX: '1'
         run: python3 -B -m unittest worker.test_repository_audit -v
+      - name: Approved real anonymous public VillaComputer pinned import
+        env:
+          VC_TEST_PUBLIC_IMPORT: '1'
+        run: python3 -B -m unittest worker.test_public_repository_import -v
       - name: End-to-end fixed local audit plan with actual PHP SQLite and isolated Python
         env:
           VC_TEST_NATIVE_SANDBOX: '1'

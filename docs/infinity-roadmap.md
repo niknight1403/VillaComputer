@@ -101,3 +101,18 @@ The stage is ephemeral. No remote Git fetch, arbitrary command, dependency
 installation, code edit, repository-code execution or release is enabled by
 this workflow. Requires an individually provisioned non-root Linux operator
 runtime, trusted system binaries and explicit `VC_SANDBOX_ENABLE=1`.
+
+## Explicitly approved public GitHub import (candidate)
+The owner approved `niknight1403/VillaComputer` as the test repository on
+2026-12-24, for isolated test branches and draft PRs only; no Main merge,
+deployment or incremental cost. The source-mode import primitive
+`worker/public_repository_import.py` accepts that exact repository and immutable
+pin `eca928bd95521828ec1f46a1381d8b8c0869ffb4` only, with
+`VC_PUBLIC_IMPORT_ENABLE=1`. It uses anonymous HTTPS without inherited credentials,
+redirects, hooks or submodules, a private bounded temporary object store and the
+existing verified commit/tree/blob staging routine. The receipt contains measured
+metadata only; both mirror and stage are removed. A shallow acquisition does not
+prove full history. Aggregate disk measurement is sampled, with per-file OS
+resource limits; actual native public import must be verified by the mandatory
+CI gate. This is not an editable workspace, a completed development cycle,
+a private repository import, permission to mutate a remote, or release approval.

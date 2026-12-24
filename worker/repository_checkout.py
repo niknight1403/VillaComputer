@@ -22,6 +22,7 @@ import time
 OID = re.compile(r"[0-9a-f]{40}\Z")
 REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\Z")
 PART = re.compile(r"[A-Za-z0-9_.-]{1,128}\Z")
+ROUTE_PART = re.compile(r"\[[A-Za-z0-9_][A-Za-z0-9_-]{0,125}\]\Z")
 MAX_FILES = 2000
 MAX_TREE = 2 * 1024 * 1024
 MAX_BLOB = 4 * 1024 * 1024
@@ -47,11 +48,11 @@ def _private_directory(path):
         raise CheckoutError("PRIVATE_DIRECTORY_REQUIRED") from exc
 
 
-def _parts(value):
+def _parts(value, *, source_tree=False):
     if not isinstance(value, str) or not value or len(value) > 240:
         raise CheckoutError("UNSAFE_PATH")
     parts = value.split("/")
-    if any(not PART.fullmatch(p) or p.lower() in {".", "..", ".git", ".gitmodules"} for p in parts):
+    if any(not (PART.fullmatch(p) or source_tree and ROUTE_PART.fullmatch(p)) or p.lower() in {".", "..", ".git", ".gitmodules"} for p in parts):
         raise CheckoutError("UNSAFE_PATH")
     return parts
 
@@ -220,10 +221,10 @@ def snapshot(registry, mirror_root, workspace_root, repository, *, _include_mani
                 raise CheckoutError("INVALID_TREE") from exc
             oid=raw[nul+1:nul+21].hex()
             at=nul+21
-            if len(_parts(name))!=1:
+            if len(_parts(name, source_tree=True))!=1:
                 raise CheckoutError("UNSAFE_PATH")
             path=prefix+name
-            _parts(path)
+            _parts(path, source_tree=True)
             if path.casefold() in paths:
                 raise CheckoutError("UNSAFE_TREE_ENTRY")
             paths.add(path.casefold())
@@ -256,7 +257,7 @@ def snapshot(registry, mirror_root, workspace_root, repository, *, _include_mani
             data = read(["cat-file","blob",oid],size)
             if len(data) != size or hashlib.sha1(b"blob "+str(size).encode()+b"\0"+data).hexdigest() != oid:
                 raise CheckoutError("BLOB_HASH_MISMATCH")
-            target = destination.joinpath(*_parts(path))
+            target = destination.joinpath(*_parts(path, source_tree=True))
             target.parent.mkdir(parents=True,exist_ok=True)
             with target.open("xb") as stream:
                 stream.write(data)
