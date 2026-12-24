@@ -32,10 +32,14 @@ READY = b'VC_SANDBOX_READY_v1\n'
 
 # Fixed code, not interpolated from the job or supplied by the repository.
 PREFLIGHT = '''import os, socket
-assert os.geteuid() != 0
-assert not os.path.exists('/home')
-assert not os.path.exists('/etc/shadow')
-assert set(os.environ) <= {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_CTYPE'}
+if os.geteuid() == 0: raise SystemExit(80)
+if os.path.exists('/home'): raise SystemExit(81)
+if os.path.exists('/etc/shadow'): raise SystemExit(82)
+if not set(os.environ) <= {'PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_CTYPE', 'PWD'}: raise SystemExit(83)
+# Bubblewrap itself writes PWD after --clearenv; allow only the fixed
+# sandbox directory, never a host path. Also verify the actual cwd.
+if os.environ.get('PWD', '/project') != '/project': raise SystemExit(84)
+if os.getcwd() != '/project': raise SystemExit(85)
 try:
     socket.socket()
 except PermissionError:
@@ -51,16 +55,19 @@ else:
         os._exit(91)
     os.waitpid(pid, 0)
     raise SystemExit(92)
-for location in ('/project/.vc-write-probe', '/.vc-write-probe'):
+for location, exit_code in (('/project/.vc-write-probe', 93), ('/.vc-write-probe', 94)):
     try:
         open(location, 'wb').close()
     except OSError:
         pass
     else:
-        raise SystemExit(93)
-with open('/tmp/.vc-write-probe', 'wb') as handle:
-    handle.write(b'probe')
-os.unlink('/tmp/.vc-write-probe')
+        raise SystemExit(exit_code)
+try:
+    with open('/tmp/.vc-write-probe', 'wb') as handle:
+        handle.write(b'probe')
+    os.unlink('/tmp/.vc-write-probe')
+except OSError:
+    raise SystemExit(95)
 print('VC_SANDBOX_READY_v1')
 '''
 PROFILES = {
@@ -310,6 +317,8 @@ def _preflight_reason(report, probe):
     """Classify fixed preflight errors only; never return raw stdout/stderr."""
     if report.get('status') in ('TIMEOUT', 'OUTPUT_LIMIT'):
         return report['status']
+    codes = {80:'UNEXPECTED_ROOT_UID',81:'VISIBLE_HOME',82:'VISIBLE_SHADOW',83:'UNEXPECTED_ENVIRONMENT',84:'PWD_MISMATCH',85:'CWD_MISMATCH',90:'SOCKET_NOT_BLOCKED',91:'FORK_NOT_BLOCKED',92:'FORK_NOT_BLOCKED',93:'PROJECT_WRITABLE',94:'ROOT_WRITABLE',95:'SCRATCH_NOT_WRITABLE'}
+    if report.get('exit_code') in codes: return codes[report['exit_code']]
     text = probe.lower()
     if b'unknown option' in text or b'unrecognized option' in text or b'invalid option' in text:
         return 'BWRAP_OPTION_UNSUPPORTED'
